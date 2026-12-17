@@ -43,3 +43,7 @@ Windows 下双击 [examples/blender/start.cmd](examples/blender/start.cmd)。需
 ## Sources
 
 Blender adapter adapted from the DCC Buddy example developed in dcc-mcp/dcc-cua (MIT, see LICENSE). artwork.lock records dcc-mcp/artwork revision and SHA-256 design references. No portraits, fonts, audio or application binaries are distributed.
+
+## Web SDK
+
+[SDK integration and example](sdk/SDK.md) covers first use, release notes, conditional delivery and replay for React, Tauri and browser hosts. The optional DOM renderer uses the shared artwork.lock design references and host CSS tokens. The Rust evaluator remains independent of presentation.

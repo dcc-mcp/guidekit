@@ -1,0 +1,95 @@
+# GuideKit Web SDK v1
+
+Import from the pinned repository subdirectory sdk/ (copy the directory into a vendor folder or install a local tarball). Browser ESM, no React dependency. Files index.js, index.d.ts, guidekit.css, core.js and dom.js ship as source. Package name @dcc-mcp/guidekit. Relative imports also work.
+
+```ts
+import { createGuideKit } from './vendor/guidekit/index.js'
+import './vendor/guidekit/guidekit.css'
+
+const kit = createGuideKit({
+  product: 'dcc-buddy', user: localUserKey, version: appVersion,
+  root: document.body, // optional overlay parent
+  resolveAnchor: id => anchors.get(id) ?? null, // HTMLElement
+  onAction: (action, detail) => { /* handle allowlisted IDs here */ },
+  onChange: snapshot => { /* snapshot is Active | null */ },
+  guides: [
+    { id: 'welcome', trigger: 'first', priority: 10,
+      steps: [{kind:'modal', title:'欢迎', body:'开始了解工作区。'}] },
+    { id: 'changes', trigger: 'version', revision: '1',
+      steps: [{kind:'banner',body:'新功能已就绪。'}] },
+    { id: 'connect', trigger: 'manual',
+      steps: [{kind:'spotlight', anchor:'connect', title:'连接', body:'选择软件',
+               advanceOn:'verified', actions:[{id:'open',label:'打开设置'}]}] }
+  ]
+})
+kit.start({ready:true}) // call after mount, evaluates launch triggers
+kit.update({ready:false}) // merge facts, check condition triggers
+kit.emit('verified', {connected:true}) // host-confirmed event
+kit.replay('connect') // manual, respects conditions and exclusivity
+kit.refresh() // re-resolve anchors after React commits
+kit.dismiss() // or kit.snooze(3600000), kit.complete(), kit.next()
+kit.destroy() // effect cleanup
+```
+
+All methods synchronous. Active = {id:string,index:number,step:Step,total:number}. kit.current() returns Active | null. onAction receives (id, {guideId,index,value?}); no automatic advancement for custom actions. Let Rust evaluate_json decide business completion, then emit an event. No scripts or HTML in guide content.
+
+Guide = {id,trigger,steps,priority?:number,revision?:string,event?:string,when?:Record<string,boolean>}. trigger: first | version | upgrade | revision | event | condition | manual. First is once per product/user/guide, version per exact app version and revision, revision per content revision. One active surface per kit. No empty content. Manual replay replaces the active surface only on successful resolution.
+
+Step = {kind,title?:string,body?:string,anchor?:string,advanceOn?:string,actions?:{id:string,label:string}[],items?:{id:string,label:string,done?:boolean}[],options?:string[],nextLabel?:string}. kind: tooltip | popover | hotspot | spotlight | modal | banner | toast | inline | checklist | sidebar | survey. First four and inline require a host-resolved anchor. Multiple steps form a tour. Use inline for an empty state and sidebar with actions for a resource center. No arbitrary selectors. All text is plain text. Default controls are Chinese.
+
+## Trusted host content
+
+Step adds `badge?: string` and kind `'popover'` (anchored like tooltip, with interactive focus). Both tooltip and popover include an arrow oriented toward the resolved target. Options adds the following host-only hook, never read from guide data.
+
+```ts
+mountContent?: (container: HTMLElement, active: Active, api: GuideKit) => void | (() => void)
+```
+
+The hook runs once on each mounted step, after the body and before actions, with a connected empty div.gk-content. Return a disposer for your React root or portal. It runs before replacement, dismissal and destroy. For a fully host-rendered step set a title or badge, an anchor, and `advanceOn` to hide Next. Options also accepts `hostControls?: boolean` (true hides SDK footer and close button; provide accessible close controls in the host). Use `kit.refresh()` after anchor changes. CSS variables `--gk-width` and `--gk-z` may be set on the overlay parent.
+
+## Build, test and package
+
+Run in sdk/ with VX. The npm.cjs helper invokes npm bundled with the selected Node 22, also on Windows with a separate older global npm. No runtime dependencies. Production consists of ESM JS, declarations and CSS. Build checks source syntax and consumer types without generating a second copy.
+
+```sh
+vx node npm.cjs ci --ignore-scripts --no-audit --no-fund
+vx node npm.cjs run build
+vx node npm.cjs test
+vx node npm.cjs pack
+```
+
+Install the resulting dcc-mcp-guidekit-0.1.0.tgz locally in the consumer, importing @dcc-mcp/guidekit and @dcc-mcp/guidekit/guidekit.css. For vendoring, copy only the runtime files listed above and LICENSE from a reviewed commit. No registry publication required. To exercise the runnable component in this checkout, import the following in a Vite entry with an empty main element. The test suite also mounts this same example in memory.
+
+```js
+import './sdk/guidekit.css'
+import { mountExample } from './sdk/example.js'
+const dispose = mountExample(document.querySelector('main'))
+// Call dispose() when leaving the host view.
+```
+
+In React, create the kit in an effect after the anchor refs exist. Destroy it on unmount or identity change. For an existing complex panel, use a portal and unmount via the hook. With hostControls enabled, the host owns heading and accessible controls. Supply the step title for the accessible dialog name. Always unmount React content before removing the parent.
+
+```tsx
+// In a component, use a stable callback or define this inside the kit effect.
+mountContent(container, active, api) {
+  if (active.id !== 'connect') return
+  setPortal({ container, close: () => api.dismiss() })
+  return () => setPortal(null)
+}
+// Render in the same React tree:
+portal && createPortal(<ConnectionPanel onClose={portal.close} />, portal.container)
+```
+
+## Policy and limits
+
+- Conditions are an AND of exact boolean facts. Missing is distinct from false. Provide a stable opaque local user key, never credentials. Automatic selection uses descending priority, then input order. No second surface interrupts an active guide. An invalidated condition removes the surface. Call update after eligibility changes, refresh after layout changes. Event delivery is bounded to the current controller session.
+- Storage defaults to localStorage, with per-controller fallback on failure. Set storage to null for memory only. Entries contain shown, dismissed, completed or snoozed with a deadline. Display marks a nonmanual guide shown after a microtask to avoid a React StrictMode provisional mount. Automatic display resumes on a new scope or an expired snooze at the next matching evaluation. Event and condition triggers also use revision. No timer wakes a sleeping app. Manual replay ignores history but checks conditions and anchor availability. Exclusivity is per controller, not across windows.
+- Use advanceOn for observed tasks. Next cannot skip the gate. If the next anchor is missing, refresh retries it. Use trusted complete only after host verification. Action IDs, checklist IDs and survey answer values go to onAction. No network requests or answer storage. The host owns translation, allowlists, links and any consequential effects. Never pass untrusted JSON as controller options. Provide only guides as data. Functions, HTML and CSS from declarations are not evaluated.
+- Use native dialog-capable WebViews. Modal, sidebar and survey use showModal for focus containment. Tooltip is an interactive nonmodal dialog, hotspot a disclosure, spotlight a pointer-transparent mask. Escape closes focused overlays. Floating panels require a visible anchor and at least 96 px clear space above or below plus gaps. Use an untransformed overlay parent outside clipped regions. Labels can override control text. Toast defaults to eight seconds unless interactive, hovered or focused.
+- To replace rendering use createController(options, view) with available, show, refresh and clear as specified in index.d.ts. It performs delivery only. Keep business facts and Rust guide evaluation in the host. The optional DOM renderer has no access to DCC APIs. Tests simulate layout rectangles and native dialog methods, so real host validation is still needed for DPI, focus trapping and physical occlusion.
+
+## Delivery scheduling (v1)
+
+`trigger: "upgrade"` uses explicit `Options.previousVersion?: string` supplied by the host. Require strictly newer numeric major.minor[.patch] releases. First install, same version, rollback, unknown or prerelease values do not match. Keep version for exact-version delivery. `Options.autoBudget?: number` defaults to 1 per controller for first/version/revision/upgrade/condition. Explicit host events, requested snooze reminders and manual replays are independent of this launch budget. At most eight waiting event guides are retained by priority, coalesced by guide ID. Recheck facts and history before delivery. Dismissal, completion or snooze drains queued events in a microtask.
+
+When an anchor disappears or is not ready between steps the old surface is removed, current() returns null and onChange(null) fires. refresh() retries the waiting step, dismiss() cancels even while waiting, replay() can replace it. Storage is reread before delivery. Explicit host callbacks may call complete() synchronously.

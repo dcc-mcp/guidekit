@@ -1,0 +1,33 @@
+{
+  "name": "@dcc-mcp/guidekit",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./core": "./core.js",
+    "./guidekit.css": "./guidekit.css"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "core.js",
+    "dom.js",
+    "guidekit.css",
+    "SDK.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node --check index.js && node --check core.js && node --check dom.js && tsc -p tsconfig.json",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "typescript": "5.8.3"
+  }
+}
