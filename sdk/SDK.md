@@ -1,5 +1,48 @@
 # GuideKit Web SDK v1
 
+## Headless runtime package
+
+Use the **runtime pack** to run the Rust engine with a single local dependency. No Agent, Node server, DOM or import from a demo is required. The original package entry still exposes the presentation SDK. A normal lightweight pack can use an explicit WASM byte array or an installed GuideKit executable. The opt-in tarball embeds the compiled Rust module behind a dynamic import.
+
+From sdk/ after building the [WASM adapter](../adapters/wasm/README.md) and installing the locked SDK development dependencies:
+
+```sh
+vx node pack-runtime.mjs
+vx node verify-package.mjs
+```
+
+The first command emits dcc-mcp-guidekit-runtime-0.1.0.tgz locally. The second builds a pack, installs it offline in a separate temporary package, compiles the [TypeScript consumer](consumer.ts) in strict mode and runs it. Neither publishes anything. Install that tarball in your own project using your package manager, for example `vx npm install ./dcc-mcp-guidekit-runtime-0.1.0.tgz`.
+
+```ts
+import { createRuntime, createSession, register, SurfaceAdapter } from '@dcc-mcp/guidekit/runtime'
+
+const engine = await createRuntime()
+const surfaces = register(
+  new SurfaceAdapter('editor', {
+    options: { kind: 'handoff', label: 'Preferences', target: 'preferences' },
+    check: { kind: 'verify', label: 'Check preview', verify: verifyCurrentPreview },
+  }),
+  new SurfaceAdapter('preferences', {
+    stamp: { kind: 'fact', label: 'Add stamp', activate: enableStamp, read: isStampEnabled },
+    return: { kind: 'return', label: 'Back', target: 'editor' },
+  }),
+)
+const dispatch = await createSession(engine, reviewedCourse, surfaces)
+const current = await dispatch()
+// Inside a trusted handler for an explicit user action:
+const waiting = await dispatch({ action: 'use', binding: current.binding })
+// After the host confirms entry into the registered destination:
+const entered = await dispatch({ action: 'enter', binding: waiting.binding })
+// Keep the latest binding for every action. On teardown call engine.close().
+```
+
+- A course references IDs only. The host owns navigation, UI, event authentication, approved capability handlers and any sensitive boundary. The registry resolves a declared destination but never launches a URL. A missing binding, undeclared target or unknown capability cannot advance the course.
+- A verifier must read actual evidence for that request, respect AbortSignal and return `{binding, ok}`. Only strict true and the current binding pass. No built-in successful verifier exists. The optional second argument to dispatch can only veto an otherwise valid receipt. No focus listener verifies a step.
+- The portable dispatcher returns snapshots with step, binding, status, facts and total. Commands are use, enter, ack, pause, resume, cancel, retry and replay. Submit ack only for a manual boundary after the user explicitly exits it. Do not resolve, observe or drive the external application during a private step. Keep host-specific strings, simulated failures and display logic outside the runtime.
+- For the light package, call `createRuntime(bytes)` with the reviewed import-free module. For a native process in a trusted Node backend import `processRuntime` from `@dcc-mcp/guidekit/runtime/node` and supply an approved absolute executable path to it. Never pass a path from guide data. Browser entry points do not import Node builtins.
+- The adapter retains no credential store. Persist only trusted, redacted journals with the low-level WASM handle API. Real external verification must remain with an authenticated host.
+
+
 Import from the pinned repository subdirectory sdk/ (copy the directory into a vendor folder or install a local tarball). Browser ESM, no React dependency. Files index.js, index.d.ts, guidekit.css, i18n.js, core.js and dom.js ship as source. Package name @dcc-mcp/guidekit. Relative imports also work.
 
 ```ts

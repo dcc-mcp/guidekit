@@ -19,10 +19,10 @@ See [protocol](../protocol/cross-surface-session.md).
 
 ## Adapter implementation
 
-The host and view ports are specified in [adapter.d.ts](../../examples/shared/adapter.d.ts). A surface ID maps to a trusted host instance. The host validates each kind and anchor independently of the data file. activate is a user gesture, observe is a separate boolean read. The DOM side resolves existing controls, presents plain text via the SDK and focuses controls only following interaction. Missing controls do not advance.
+The host and view ports are specified in [the public runtime declarations](../../sdk/runtime.d.ts). A surface ID maps to a trusted host instance. The host validates each kind and anchor independently of the data file. activate is a user gesture, observe is a separate boolean read. The DOM side resolves existing controls, presents plain text via the SDK and focuses controls only following interaction. Missing controls do not advance.
 
-- [session.mjs](../../examples/shared/session.mjs) accepts a runtime.send(command) transport that returns the unwrapped Rust state. It serializes intents, rechecks bindings before side effects and verifies correlated receipts. It has no Node imports.
-- [runtime.mjs](../../examples/shared/runtime.mjs) adapts a single local Rust process. [server.mjs](../../examples/shared/server.mjs) serves only a fixed asset map and one session API on a random IPv4 loopback port. The page can request actions, not load courses, execute commands or submit a successful verdict.
+- [createSession](../../sdk/runtime.js) accepts a runtime.send(command) transport that returns the unwrapped Rust state. It serializes intents, rechecks bindings before side effects and verifies correlated receipts. It has no Node imports.
+- [processRuntime](../../sdk/runtime-node.js) adapts a single local Rust process. [server.mjs](../../examples/shared/server.mjs) serves only a fixed asset map and one session API on a random IPv4 loopback port. The page can request actions, not load courses, execute commands or submit a successful verdict.
 - [view.mjs](../../examples/shared/view.mjs) renders the current state. It consumes a narrow createGuideKit factory. The loader can serve the original JS SDK or a compiled TypeScript dist. The SDK controls presentation only. Focus and visibility events never issue a verification.
 - The client and WeCom hosts supply control capabilities and sample data. A real provider must authenticate its target, enforce its own permissions, bound the wait for verification and accept only a new receipt for the current binding.
 

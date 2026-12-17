@@ -28,11 +28,23 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) { t
 tar.exe -xJf $archive -C $tools
 if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the Rust standard library' }
 
+# Cargo applies encoded flags only to the explicit WASM target. Preserve spaces in paths.
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+$rustFlags = @("--sysroot=$sysroot")
+foreach ($entry in @(
+    @($env:USERPROFILE, 'host'), @($cargoHome, 'cargo'), @($Toolchain, 'rust'),
+    @($repo, 'guidekit'), @($sysroot, 'std')
+)) {
+    $path = $entry[0]
+    $rustFlags += "--remap-path-prefix=$path=$($entry[1])"
+    $rustFlags += "--remap-path-prefix=$($path.Replace('\', '/'))=$($entry[1])"
+}
 $before = @{}
 $settings = @{
     RUSTC = $compiler
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER = $linker
-    CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS = "--sysroot=$sysroot"
+    CARGO_ENCODED_RUSTFLAGS = $rustFlags -join [char]31
 }
 try {
     foreach ($name in $settings.Keys) {
@@ -41,10 +53,11 @@ try {
     }
     $flags = @('build', '--locked')
     if ($Offline) { $flags += '--offline' }
-    & $cargo @flags --manifest-path (Join-Path $PSScriptRoot 'Cargo.toml') --target-dir $target --release --target wasm32-unknown-unknown
+    vx cargo @flags --manifest-path (Join-Path $PSScriptRoot 'Cargo.toml') --target-dir $target --release --target wasm32-unknown-unknown
     if ($LASTEXITCODE -ne 0) { throw 'WASM compilation failed' }
     if ($Native) {
-        & $cargo @flags --manifest-path (Join-Path $PSScriptRoot '..\..\Cargo.toml') --target-dir (Join-Path $target 'native')
+        [Environment]::SetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS", $before["CARGO_ENCODED_RUSTFLAGS"], "Process")
+        vx cargo @flags --manifest-path (Join-Path $PSScriptRoot '..\..\Cargo.toml') --target-dir (Join-Path $target 'native')
         if ($LASTEXITCODE -ne 0) { throw 'Native compilation failed' }
     }
 } finally {

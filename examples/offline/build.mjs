@@ -1,3 +1,4 @@
+import { checkArtifact } from '../../sdk/check-artifact.mjs'
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -7,20 +8,16 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
-const read = (file) => readFile(join(root, file), 'utf8')
+const read = async (file) => (await readFile(join(root, file), 'utf8')).replaceAll('\r\n', '\n')
 const id = process.argv[2] ?? 'static-client'
 if (!['static-client', 'wecom'].includes(id)) throw Error('unknown_course')
 const course = JSON.parse(await read('examples/' + id + '/course.json'))
-const wasmPath = join(
-  root,
-  'adapters/wasm/target/wasm32-unknown-unknown/release/guidekit_wasm.wasm',
-)
+const wasmPath = join(root, 'adapters/wasm/target/wasm32-unknown-unknown/release/guidekit_wasm.wasm')
 const bytes = await readFile(wasmPath)
+checkArtifact(bytes)
 const mod = await WebAssembly.compile(bytes)
 if (WebAssembly.Module.imports(mod).length) throw Error('unexpected_wasm_import')
-const sdk = existsSync(join(root, 'sdk/index.js'))
-  ? '../../sdk/index.js'
-  : '../../sdk/dist/index.js'
+const sdk = existsSync(join(root, 'sdk/index.js')) ? '../../sdk/index.js' : '../../sdk/dist/index.js'
 const entry = [
   "import { start } from './client.mjs'",
   "import { createHost } from '../" + id + "/host.mjs'",
@@ -58,11 +55,7 @@ const html = (await read('examples/shared/index.html'))
   .replace(
     /<script\b[^>]*><\/script>/,
     () =>
-      '<meta http-equiv="Content-Security-Policy" content="' +
-      policy +
-      '"><style>' +
-      style +
-      '</style>',
+      '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><style>' + style + '</style>',
   )
   .replace(
     /<footer>.*?<\/footer>/s,
@@ -76,6 +69,7 @@ if (
 ) {
   throw Error('unexpected_template')
 }
+checkArtifact(html)
 const out = join(here, 'dist', id + '.html')
 await mkdir(dirname(out), { recursive: true })
 await writeFile(out, html)

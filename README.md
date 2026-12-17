@@ -29,6 +29,10 @@ vx node --test verify.mjs recovery.test.mjs
 
 以下回环桥适合联调 JSONL 和原生进程，与离线文件各自独立。
 
+## 下游最小接入
+
+只需安装 [Runtime 本地包](sdk/SDK.md#headless-runtime-package)，从 `@dcc-mcp/guidekit/runtime` 导入 `createRuntime`、`createSession`、`register` 和 `SurfaceAdapter`。内嵌包包含 Rust WASM。业务方注册自己的表面、控件和验证器，无需引用示例目录。原 Web SDK 入口保持独立。见[完整 TypeScript 消费者](sdk/consumer.ts)。
+
 ## Agent-free runtime and local courses
 
 The Rust [Runtime](docs/architecture/runtime-surfaces.md) runs typed steps without an agent, network dependency or model. Existing evaluate_json, the evaluate command, the Web SDK and Blender lesson retain their original contracts. The [session protocol](docs/protocol/cross-surface-session.md) includes event and course schemas, JSONL examples and recovery rules.

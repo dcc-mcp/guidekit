@@ -11,7 +11,15 @@
       "import": "./index.js"
     },
     "./core": "./core.js",
-    "./guidekit.css": "./guidekit.css"
+    "./guidekit.css": "./guidekit.css",
+    "./runtime": {
+      "types": "./runtime.d.ts",
+      "import": "./runtime.js"
+    },
+    "./runtime/node": {
+      "types": "./runtime-node.d.ts",
+      "import": "./runtime-node.js"
+    }
   },
   "files": [
     "index.js",
@@ -21,11 +29,20 @@
     "dom.js",
     "guidekit.css",
     "SDK.md",
-    "LICENSE"
+    "LICENSE",
+    "runtime.js",
+    "runtime.d.ts",
+    "runtime-node.js",
+    "runtime-node.d.ts",
+    "surface.js",
+    "wasm.js",
+    "engine.js"
   ],
   "scripts": {
     "build": "node --check index.js && node --check i18n.js && node --check core.js && node --check dom.js && tsc -p tsconfig.json",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "pack:runtime": "node pack-runtime.mjs",
+    "test:consumer": "node verify-package.mjs"
   },
   "devDependencies": {
     "jsdom": "26.1.0",
