@@ -7,11 +7,20 @@ A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean 
 From a checkout with [VX](https://github.com/loonghao/vx) and a Rust toolchain, run in PowerShell
 
 ```powershell
-vx cargo test --locked -- --nocapture
-'{"guide":{"id":"sample","version":1,"steps":[{"id":"ready","instruction":"Connect","condition":"connected"}]},"facts":{}}' | vx cargo run --locked --quiet -- evaluate
+vx cargo test --locked --target-dir target -- --nocapture
+'{"guide":{"id":"sample","version":1,"steps":[{"id":"ready","instruction":"Connect","condition":"connected"}]},"facts":{}}' | vx cargo run --locked --target-dir target --quiet -- evaluate
 ```
 
-The integration test exercises both the library and CLI for every examples/*/guide.json. See [contract and decisions](CONTRACT.md).
+The tests require both shipped guides and compare the library and CLI at each step, completion and recovery. See [contract and decisions](CONTRACT.md).
+
+## DCC Buddy 首次连接
+
+[首次连接示例](examples/dcc-buddy/README.md)使用合成快照验证检测、选择、连接和只读校验四步。以下命令在 Windows 仓库根目录运行，预期返回 active / verify / advanced。示例不会访问真实实例或启动客户端。
+
+```powershell
+vx cargo build --locked --target-dir target
+cmd /d /c "target\debug\guidekit.exe evaluate < examples\dcc-buddy\request.json"
+```
 
 ## Blender 中文课程
 
