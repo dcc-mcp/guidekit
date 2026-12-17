@@ -15,6 +15,8 @@ The integration test exercises both the library and CLI for every examples/*/gui
 
 ## Blender 中文课程
 
+[课程说明、恢复步骤与本地记录](examples/blender/README.md)
+
 Windows 下双击 [examples/blender/start.cmd](examples/blender/start.cmd)。需要 VX、Rust 构建环境、Blender 5.1。默认路径为 C:\Program Files\Blender Foundation\Blender 5.1\blender.exe，可用 DCC_BUDDY_BLENDER 指定完整路径。首次构建和准备 uv、Python 3.13 可能联网。使用临时配置的新进程，仅移除新出厂场景的默认物体。请勿打开工作文件。
 
 在 3D 视图按 Shift+A → Mesh → Plane，Tab 进入编辑，A 全选，E → Z → 2 → Enter，Tab 退出。左下方按场景数据提示，错误时按提示恢复。练习检测默认原点、尺寸、拓扑和模式。每 150 ms 采样，无法确认每个按键。顶部「帮我做这一步」仅尝试当前步骤，可按 Ctrl+Z 撤销。异常状态请先手动修正。保存或加载文件后停用帮助。

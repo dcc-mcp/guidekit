@@ -59,7 +59,8 @@ def evaluate(state, previous):
 
 FIX = {
     "engine": "引导服务响应异常。已暂停帮助，正在重试。",
-    "skipped": "漏过了模式检查。按 Tab 切回上一步，等提示更新。",
+    "skipped": "按 Tab 切回上一模式，等警示消失后再按 Tab。",
+    "replaced": "对象或网格已换。请撤销替换，或移除练习物体后重建平面。",
     "wrong": "添加的不是网格。Ctrl+Z 撤销，再添加平面。",
     "position": "平面偏移或尺寸不对。Ctrl+Z 撤销，Shift+C 归中游标。",
     "exit": "还没有挤出就退出了。按 Tab 回到编辑模式。",
@@ -69,8 +70,18 @@ FIX = {
     "shape": "网格结构不对。Ctrl+Z 撤销，再从默认平面开始。",
     "select": "按 A 全选平面，再挤出。",
     "height": "方向或高度不对。确认后 Ctrl+Z，再按 E → Z → 2 → 回车。",
-    "early": "请撤销到平面，从编辑模式执行挤出。",
+    "early": "请撤销到平面，进入编辑模式并全选，等警示消失后再挤出。",
 }
+
+
+def static_warning(problem):
+    if problem in ("skipped", "early", "replaced", "engine"):
+        return FIX[problem]
+    return None
+
+
+def mesh_identity(obj):
+    return obj.session_uid, obj.data.session_uid
 
 
 def inspect_scene(scene, obj):
@@ -128,11 +139,11 @@ class Lesson:
         self.changed = self.start
         self.enabled = True
         self.scene_id = bpy.context.scene.session_uid
-        self.plane_id = None
+        self.plane_key = None
         self.instruction = ""
         self.last = None
         self.retry_at = 0
-        self.update("empty")
+        self.update(bpy.context)
 
     def decide(self, state):
         try:
@@ -146,10 +157,17 @@ class Lesson:
                 self.voice.stop("引导服务异常，语音请求已取消。")
             return None
 
-    def update(self, state):
-        if self.step == 4:
+    def update(self, context):
+        if self.step == 4 or time.monotonic() < self.retry_at:
             return
-        if time.monotonic() < self.retry_at or state == self.last:
+        state = read_state(context)
+        # Check identity before deduplicating samples with identical geometry.
+        key = None
+        if state in STATES and state != "empty":
+            key = mesh_identity(context.view_layer.objects.active)
+            if self.plane_key is not None and key != self.plane_key:
+                state = "replaced"
+        if state == self.last:
             return
         self.last = state
         step = None
@@ -166,6 +184,8 @@ class Lesson:
             else:
                 self.instruction = result.get("instruction", "")
                 recovery = result["event"] == "recovery"
+                if step in (0, 1):
+                    self.plane_key = key
         elif state not in FIX:
             state = "shape"
         if recovery and step in (0, 1):
@@ -184,8 +204,6 @@ class Lesson:
                 self.errors += 1
             self.problem = state
             return
-        if step in (1, 2):
-            self.plane_id = bpy.context.view_layer.objects.active.session_uid
         self.step, self.problem = step, None
         if step == 4:
             seconds = round(time.monotonic() - self.start, 2)
@@ -224,7 +242,7 @@ def eligible(context, lesson):
     if state == "empty":
         return not bpy.data.objects and (context.collection or context.scene.collection).is_editable
     obj = context.view_layer.objects.active
-    return (obj.session_uid == lesson.plane_id and obj.is_editable and obj.data.is_editable
+    return (mesh_identity(obj) == lesson.plane_key and obj.is_editable and obj.data.is_editable
             and obj.data.users == 1 and not obj.modifiers and not obj.constraints
             and not obj.parent and not obj.data.shape_keys and not obj.animation_data
             and not obj.data.animation_data and not obj.hide_get() and obj.matrix_world.is_identity
@@ -412,7 +430,7 @@ def register_help(lesson):
                 return {"CANCELLED"}
             context.view_layer.update()
             lesson.assists += 1
-            lesson.update(read_state(context))
+            lesson.update(context)
             self.report({"INFO"}, "已执行一步，接下来由你操作。Ctrl+Z 可撤销。")
             return {"FINISHED"}
 
@@ -447,9 +465,13 @@ def verify_engine_guard(lesson):
         except ValueError:
             continue
         raise AssertionError("accepted stale response")
-    lesson.update("edit")
+    bpy.ops.mesh.primitive_plane_add()
+    bpy.ops.object.mode_set(mode="EDIT")
+    lesson.update(bpy.context)
     assert lesson.step == 0 and lesson.problem == "skipped"
-    lesson.update("empty")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.delete()
+    lesson.update(bpy.context)
     original = ENGINE
     try:
         ENGINE = LOG_DIR / "missing.exe"
@@ -458,32 +480,120 @@ def verify_engine_guard(lesson):
     finally:
         ENGINE = original
     lesson.retry_at = 0
-    lesson.update("empty")
+    lesson.update(bpy.context)
     assert not lesson.problem and lesson.step == 0 and not lesson.assists
     from unittest.mock import patch
     for failure in (subprocess.CalledProcessError(1, "guidekit"),
                     subprocess.TimeoutExpired("guidekit", 3)):
+        bpy.ops.mesh.primitive_plane_add()
         with patch.object(subprocess, "run", side_effect=failure):
-            lesson.update("plane")
+            lesson.update(bpy.context)
             assert lesson.problem == "engine" and not lesson.summary
             assert bpy.ops.dcc_buddy.help_step() == {"CANCELLED"}
+        bpy.ops.object.delete()
         lesson.retry_at = 0
-        lesson.update("empty")
+        lesson.update(bpy.context)
         assert not lesson.assists and not bpy.context.scene.objects
     lesson.errors = 0
     lesson.voice.cooldown = 0
     print("OK mismatched response, skipped step, unavailable engine and retry")
 
 
+def verify_observations():
+    context = bpy.context
+    lesson = Lesson()
+
+    def observe(expected, step, problem=None):
+        context.view_layer.update()
+        assert read_state(context) == expected
+        lesson.update(context)
+        assert (lesson.step, lesson.problem) == (step, problem), (lesson.step, lesson.problem)
+        assert bool(lesson.summary) == (step == 4)
+        if problem in ("replaced", "skipped", "early"):
+            assert not eligible(context, lesson)
+            assert static_warning(lesson.problem) == FIX[problem]
+
+    bpy.ops.mesh.primitive_plane_add()
+    bpy.ops.object.mode_set(mode="EDIT")
+    observe("edit", 0, "skipped")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    observe("plane", 1)
+    original = context.active_object
+    mesh = original.data
+    original.data = mesh.copy()
+    observe("plane", 1, "replaced")
+    original.data = mesh
+    observe("plane", 1)
+    bpy.ops.object.mode_set(mode="EDIT")
+    observe("edit", 2)
+
+    # Swap objects between samples, keeping the mesh and mode identical.
+    bpy.ops.object.mode_set(mode="OBJECT")
+    replacement = original.copy()
+    collection = context.collection
+    collection.objects.unlink(original)
+    collection.objects.link(replacement)
+    context.view_layer.objects.active = replacement
+    replacement.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    observe("edit", 2, "replaced")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    replacement.data = mesh.copy()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.extrude_region_move(TRANSFORM_OT_translate={"value": (0, 0, 2)})
+    observe("raised", 2, "replaced")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    observe("object", 2, "replaced")
+    bpy.data.objects.remove(replacement, do_unlink=True)
+    collection.objects.link(original)
+    context.view_layer.objects.active = original
+    original.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    observe("edit", 2)
+
+    # A complete column is not enough when extrusion was never observed in edit mode.
+    bpy.ops.mesh.extrude_region_move(TRANSFORM_OT_translate={"value": (0, 0, 2)})
+    bpy.ops.object.mode_set(mode="OBJECT")
+    observe("object", 2, "skipped")
+    observe("object", 2, "skipped")
+    bpy.ops.object.mode_set(mode="EDIT")
+    observe("raised", 3)
+    assert not static_warning(lesson.problem)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    original.data = mesh.copy()
+    observe("object", 3, "replaced")
+    original.data = mesh
+    observe("object", 4)
+    bpy.ops.object.delete()
+    print("OK object and mesh replacement refused, missed samples recovered in static mode")
+
+    lesson = Lesson()
+    bpy.ops.mesh.primitive_plane_add()
+    observe("plane", 1)
+    bpy.ops.object.delete()
+    observe("empty", 0, "lost")
+    bpy.ops.mesh.primitive_plane_add()
+    observe("plane", 1)
+    assert eligible(context, lesson)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.extrude_region_move(TRANSFORM_OT_translate={"value": (0, 0, 2)})
+    observe("raised", 1, "early")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    observe("object", 1, "early")
+    bpy.ops.object.delete()
+    print("OK new plane accepted after reset, missing plane edit rejected")
+
+
 def verify():
     assert bpy.app.background
+    verify_observations()
     lesson = Lesson()
 
     def expect(state):
         bpy.context.view_layer.update()
         actual = inspect_scene(bpy.context.scene, bpy.context.active_object)
         assert actual == state, (actual, state)
-        lesson.update(actual)
+        lesson.update(bpy.context)
         print("OK", actual, flush=True)
 
     expect("empty")
@@ -533,11 +643,11 @@ def verify():
             bpy.context.view_layer.update()
         if i == 1:
             bpy.ops.object.mode_set(mode="OBJECT")
-            practice.update(read_state(bpy.context))
-            practice.update(read_state(bpy.context))
+            practice.update(bpy.context)
+            practice.update(bpy.context)
             assert practice.problem == "exit" and practice.errors == 1
             bpy.ops.object.mode_set(mode="EDIT")
-            practice.update(read_state(bpy.context))
+            practice.update(bpy.context)
     assert practice.summary
     print("OK one-step assistance, refusal, premature exit and recovery")
 
@@ -567,8 +677,11 @@ def install():
         batch.draw(shader)
         title = "DCC Buddy    /    小C    ·    2 m 方柱"
         hint = "Shift+A → Mesh → Plane    /    Tab → A → E → Z → 2 → Enter → Tab"
+        warning = static_warning(lesson.problem) if STATIC else lesson.problem
         if lesson.summary:
             title, hint = "完成！闭合的 2 m 方柱已就绪。", lesson.summary
+        elif STATIC and warning:
+            title, hint = "DCC Buddy    /    请先恢复练习状态", warning
         elif not STATIC:
             title = f"小C   {lesson.step+1}/4    ·    顶部「帮我做这一步」"
             if time.monotonic() - lesson.changed >= 12:
@@ -578,7 +691,7 @@ def install():
             hint = FIX.get(lesson.problem, lesson.instruction)
             if lesson.voice.status():
                 title = lesson.voice.status()
-        accent = (255,195,115) if lesson.problem and not STATIC else (87,212,243)
+        accent = (255,195,115) if warning else (87,212,243)
         for y, line, color in [(89, title, accent), (57, hint, (241,247,252))]:
             blf.size(font, 16*scale)
             blf.position(font, 32*scale, y*scale, 0)
@@ -597,7 +710,7 @@ def install():
         if not context.screen or not context.scene or context.scene.session_uid != lesson.scene_id:
             return 0.15
         if not transforming(context):
-            lesson.update(read_state(context))
+            lesson.update(context)
         for area in context.screen.areas:
             if area.type == "VIEW_3D":
                 area.tag_redraw()
