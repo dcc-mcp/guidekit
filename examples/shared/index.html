@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DCC Buddy · 引导练习</title>
+    <link rel="stylesheet" href="/guidekit.css" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.mjs" type="module"></script>
+  </head>
+  <body>
+    <header><strong>DCC Buddy</strong><span>本地练习</span></header>
+    <main>
+      <section class="intro">
+        <div>
+          <h1 id="title">正在准备练习</h1>
+          <p id="subtitle"></p>
+        </div>
+        <div id="session"></div>
+      </section>
+      <div class="layout">
+        <section class="workspace" aria-labelledby="surface">
+          <div class="bar">
+            <span class="indicator"></span>
+            <h2 id="surface"></h2>
+            <span id="mode"></span>
+          </div>
+          <div class="stage" id="stage"></div>
+        </section>
+        <aside>
+          <div class="track">
+            <strong id="progress"></strong><progress aria-label="练习进度"></progress>
+          </div>
+          <section id="guide"></section>
+          <p role="status" id="notice"></p>
+          <div id="tools"></div>
+        </aside>
+      </div>
+      <footer>仅在本机模拟。刷新可恢复本轮进度，停止启动器后清除会话。</footer>
+    </main>
+  </body>
+</html>

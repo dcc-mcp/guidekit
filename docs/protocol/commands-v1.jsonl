@@ -1,0 +1,4 @@
+{"op":"start","session_id":"example","now":100,"guide":{"version":1,"id":"practice","steps":[{"id":"check","kind":"verify","surface":"desk","anchor":"verify","instruction":{"key":"guide.check","defaultText":"Check the current state"}}]}}
+{"op":"event","now":101,"event":{"binding":{"v":1,"session_id":"example","guide_id":"practice","step_id":"check","surface":"desk","checkpoint":0,"seq":1,"correlation_id":1,"expires_at":null},"input":{"kind":"verification.request"}}}
+{"op":"event","now":102,"event":{"binding":{"v":1,"session_id":"example","guide_id":"practice","step_id":"check","surface":"desk","checkpoint":0,"seq":2,"correlation_id":2,"expires_at":300101},"input":{"kind":"verification.success"}}}
+{"op":"save"}

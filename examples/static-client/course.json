@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "id": "static-client",
+  "steps": [
+    {
+      "id": "desk",
+      "surface": "client",
+      "kind": "fact",
+      "anchor": "workspace",
+      "instruction": {
+        "key": "lesson.desk",
+        "defaultText": "在 DCC Buddy 打开工作台。"
+      }
+    },
+    {
+      "id": "preferences",
+      "surface": "client",
+      "kind": "handoff",
+      "anchor": "settings",
+      "instruction": {
+        "key": "lesson.preferences",
+        "defaultText": "从工作台进入独立的设置面板。"
+      },
+      "target": "settings"
+    },
+    {
+      "id": "enabled",
+      "surface": "settings",
+      "kind": "fact",
+      "anchor": "autosave",
+      "instruction": {
+        "key": "lesson.enabled",
+        "defaultText": "打开自动保存。只有设置实际生效后才能继续。"
+      }
+    },
+    {
+      "id": "back",
+      "surface": "settings",
+      "kind": "return",
+      "anchor": "back",
+      "instruction": {
+        "key": "lesson.back",
+        "defaultText": "返回 DCC Buddy，检查刚才的设置。"
+      },
+      "target": "client"
+    },
+    {
+      "id": "confirmed",
+      "surface": "client",
+      "kind": "verify",
+      "anchor": "verify",
+      "instruction": {
+        "key": "lesson.confirmed",
+        "defaultText": "读取本次练习的实际开关状态，验证自动保存已启用。"
+      }
+    }
+  ]
+}

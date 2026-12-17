@@ -2,6 +2,43 @@
 
 A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
 
+## Agent-free runtime and local courses
+
+The Rust [Runtime](docs/architecture/runtime-surfaces.md) runs typed steps without an agent, network dependency or model. Existing evaluate_json, the evaluate command, the Web SDK and Blender lesson retain their original contracts. The [session protocol](docs/protocol/cross-surface-session.md) includes event and course schemas, JSONL examples and recovery rules.
+
+| Demo | Windows launcher | Final check |
+| --- | --- | --- |
+| [Static client](examples/static-client/README.md) | examples/static-client/start.cmd | Read the in-memory autosave setting |
+| [Mock WeCom](examples/wecom/README.md) | examples/wecom/start.cmd | Match a fresh in-process subscription receipt |
+
+Double-click a launcher and open the printed loopback URL. Alternatively run from the checkout root with VX, a Rust build toolchain and Node 22. First build may download dependencies. No installed DCC or real messaging service is required.
+
+```powershell
+vx cargo build --locked --target-dir target
+Set-Location sdk
+vx node ../examples/shared/server.mjs static-client
+# Stop with Ctrl+C. To run the other lesson:
+vx node ../examples/shared/server.mjs wecom
+```
+
+These frontends are static HTML, CSS and JS served by a constrained 127.0.0.1 bridge. The bridge serves a fixed asset list and validates same-origin JSON intents against the current binding. It launches only the local Rust binary. Each launch owns one shared practice session. Refresh to resume, explicitly retry after a failed check, or end and replay. Stop the launcher to discard the session. All external surfaces and subscription replies are simulations. Do not enter real credentials. No operation depends on window focus.
+
+### Reproduce the checks
+
+```powershell
+# Run from the repository root
+vx cargo test --locked --target-dir target
+vx cargo build --locked --target-dir target
+Get-Content docs/protocol/commands-v1.jsonl | .\target\debug\guidekit.exe runtime
+Set-Location sdk
+vx node npm.cjs ci --ignore-scripts --no-audit --no-fund
+vx node npm.cjs run build
+vx node npm.cjs test
+vx node --test ../examples/shared/verify.mjs ../examples/shared/view.test.mjs ../examples/shared/receipts.test.mjs
+```
+
+The tests include a real JSONL subprocess and ephemeral loopback server, simulated external surfaces and in-memory DOM rendering. They do not inspect an application window or establish a real WeCom connection.
+
 ## Quick start
 
 From a checkout with [VX](https://github.com/loonghao/vx) and a Rust toolchain, run in PowerShell
