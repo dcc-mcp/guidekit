@@ -73,6 +73,11 @@ export function createHost(channel = subscribe) {
       bot ? '已选择智能机器人' : '尚未选择机器人',
       configured ? '模拟配置已生效，仍需独立验证' : '未配置',
     ],
+    restoreFacts(facts) {
+      workspace = facts.includes('workspace')
+      bot = facts.includes('assistant')
+      configured = facts.includes('configured')
+    },
     reset() {
       workspace = bot = configured = false
     },

@@ -42,6 +42,10 @@ export function createHost() {
       workspace ? '工作台已打开' : '工作台未打开',
       enabled ? '自动保存已开启' : '自动保存未开启',
     ],
+    restoreFacts(facts) {
+      workspace = facts.includes('desk')
+      enabled = facts.includes('enabled')
+    },
     reset() {
       workspace = enabled = false
     },

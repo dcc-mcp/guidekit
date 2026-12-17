@@ -6,31 +6,109 @@ function matches(a, b) {
     expected.every((key) => Object.hasOwn(a, key) && a[key] === b[key])
   )
 }
-export async function session(runtime, guide, host, now = Date.now) {
+
+// One serialized writer. Never hold that writer while awaiting a provider.
+function serialQueue() {
+  let tail = Promise.resolve()
+  return (task) => {
+    const result = tail.then(task)
+    tail = result.catch(() => {})
+    return result
+  }
+}
+
+function challenge(adapter, step, binding, timeoutMs) {
+  const controller = new AbortController()
+  let release, timer
+  const stopped = new Promise((resolve) => {
+    release = () => resolve(null)
+  })
+  const cancel = () => {
+    clearTimeout(timer)
+    controller.abort()
+    release()
+  }
+  const deadline = performance.now() + timeoutMs
+  timer = setTimeout(cancel, timeoutMs)
+  const answer = Promise.resolve()
+    .then(() => adapter.verify(step, structuredClone(binding), controller.signal))
+    .catch(() => null)
+  return {
+    binding,
+    cancel,
+    deadline,
+    signal: controller.signal,
+    receipt: Promise.race([answer, stopped]),
+  }
+}
+
+export async function session(runtime, guide, host, now = Date.now, { timeoutMs = 10000 } = {}) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300000)
+    throw Error('invalid_timeout')
+  let last = now()
   let state = await runtime.send({
     op: 'start',
     session_id: globalThis.crypto.randomUUID(),
     guide,
-    now: now(),
+    now: last,
   })
+  let pending
+  const enqueue = serialQueue()
+
+  function readClock() {
+    const value = now()
+    if (!Number.isSafeInteger(value) || value < last || value > Number.MAX_SAFE_INTEGER - 300000)
+      return false
+    last = value
+    return true
+  }
+  async function event(input) {
+    state = await runtime.send({ op: 'event', now: last, event: { binding: state.binding, input } })
+  }
+  function stop() {
+    pending?.cancel()
+    pending = undefined
+  }
   function snapshot() {
     const { step, status } = state
-    const surface = host.resolve(state.binding.surface)
-    const privateStep = step.kind === 'private'
+    let label = null,
+      summary = []
+    // Access no provider at all on the private boundary or during lifecycle actions.
+    if (status === 'active' && step.kind !== 'private') {
+      try {
+        label = host.resolve(state.binding.surface).resolveAnchor(step)
+        if (label) summary = host.summary()
+      } catch {
+        label = null
+      }
+    }
     return {
       ...state,
+      binding: { ...state.binding },
       title: host.title,
       subtitle: host.subtitle,
       surfaces: host.surfaces,
-      summary: privateStep ? [] : host.summary(),
-      label: status === 'active' && !privateStep ? surface.resolveAnchor(step) : null,
+      summary,
+      label,
     }
   }
-  const event = async (input, binding = state.binding) => {
-    state = await runtime.send({ op: 'event', now: now(), event: { binding, input } })
+  async function interrupt() {
+    stop()
+    if (state.status === 'verifying') await event({ kind: 'verification.failure' })
   }
+  // No provider operation survives a reload. Never convert a bookmark into proof.
+  if (state.status === 'verifying') await interrupt()
+
+  async function sync() {
+    const valid = readClock()
+    state = await runtime.send({ op: 'state', now: last })
+    if (pending && !matches(state.binding, pending.binding)) stop()
+    if (state.status === 'verifying' && (!valid || !pending)) await interrupt()
+    return valid
+  }
+
   async function execute(request) {
-    state = await runtime.send({ op: 'state', now: now() })
+    const valid = await sync()
     if (request === undefined) return snapshot()
     if (
       !request ||
@@ -42,19 +120,25 @@ export async function session(runtime, guide, host, now = Date.now) {
     )
       throw Error('invalid_binding')
     const { step, status, binding } = state
-    const adapter = host.resolve(binding.surface)
     const verb = request.action
+    // Last trusted instant is safe only for reading, cancelling or failing closed.
+    if (!valid && verb !== 'cancel') throw Error('invalid_time')
     if (['pause', 'resume', 'cancel', 'retry', 'replay'].includes(verb)) {
+      if (status === 'verifying' && ['retry', 'pause'].includes(verb)) await interrupt()
       await event({ kind: 'session.' + verb })
+      stop()
+      if (state.status === 'verifying') await interrupt()
       if (verb === 'replay') host.reset()
     } else if (verb === 'enter' && ['waiting', 'returning'].includes(status)) {
       await event({ kind: 'surface.enter' })
     } else if (verb === 'ack' && step.kind === 'private' && status === 'active') {
       await event({ kind: 'checkpoint' })
     } else if (
-      (verb === 'use' || (verb === 'test-failure' && step.kind === 'verify')) &&
-      status === 'active'
+      status === 'active' &&
+      step.kind !== 'private' &&
+      (verb === 'use' || (verb === 'test-failure' && step.kind === 'verify'))
     ) {
+      const adapter = host.resolve(binding.surface)
       switch (step.kind) {
         case 'fact':
           adapter.activate(step)
@@ -66,31 +150,35 @@ export async function session(runtime, guide, host, now = Date.now) {
         case 'return':
           await event({ kind: 'handoff.return', target: adapter.returnTo(step) })
           break
-        case 'verify': {
-          // Only an adapter can issue a verdict. Never forward browser-supplied facts.
+        case 'verify':
           await event({ kind: 'verification.request' })
-          const expected = state.binding
-          let ok = false
-          try {
-            const receipt = await adapter.verify(step, structuredClone(expected))
-            ok = verb === 'use' && receipt.ok === true && matches(receipt.binding, expected)
-          } catch {
-            /* fail closed */
-          }
-          await event({ kind: ok ? 'verification.success' : 'verification.failure' }, expected)
-          break
-        }
+          pending = challenge(adapter, step, state.binding, timeoutMs)
+          return { attempt: pending }
         default:
           throw Error('unsupported_action')
       }
     } else throw Error('unsupported_action')
     return snapshot()
   }
-  // Serialize even simultaneous POSTs; a stale click must not trigger a host effect.
-  let tail = Promise.resolve()
-  return (request) => {
-    const result = tail.then(() => execute(request))
-    tail = result.catch(() => {})
-    return result
+
+  return async (request) => {
+    const result = await enqueue(() => execute(request))
+    if (!result.attempt) return result
+    const attempt = result.attempt
+    const receipt = await attempt.receipt
+    return enqueue(async () => {
+      if (pending !== attempt) throw Error('stale_receipt')
+      const valid = await sync()
+      if (!valid || pending !== attempt) return snapshot()
+      const ok =
+        request.action === 'use' &&
+        !attempt.signal.aborted &&
+        performance.now() < attempt.deadline &&
+        receipt?.ok === true &&
+        matches(receipt.binding, attempt.binding)
+      stop()
+      await event({ kind: ok ? 'verification.success' : 'verification.failure' })
+      return snapshot()
+    })
   }
 }

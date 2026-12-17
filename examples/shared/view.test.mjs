@@ -64,3 +64,49 @@ for (const id of ['static-client', 'wecom']) {
     assert.ok(doc.getElementById('notice').textContent)
   })
 }
+test('a pending check can be cancelled through the view and its old reply is ignored', async (t) => {
+  const { window: w } = new JSDOM(readFileSync(new URL('./index.html', import.meta.url), 'utf8'), {
+    url: 'https://local.invalid',
+    pretendToBeVisual: true,
+  })
+  t.after(() => w.close())
+  const doc = w.document
+  const active = {
+    title: 'test',
+    subtitle: 'local',
+    label: 'Verify',
+    summary: [],
+    total: 1,
+    surfaces: { client: 'Client' },
+    binding: { seq: 1, session_id: 'a', checkpoint: 0, surface: 'client' },
+    status: 'active',
+    step: { kind: 'verify', id: 'confirm', anchor: 'check', instruction: 'Verify' },
+  }
+  const verifying = { ...active, status: 'verifying', binding: { ...active.binding, seq: 2 } }
+  let release, loaded
+  const entered = new Promise((done) => {
+    loaded = done
+  })
+  const request = async (intent) => {
+    if (!intent) {
+      loaded()
+      return verifying
+    }
+    if (intent.action === 'cancel') return { ...active, status: 'cancelled' }
+    return new Promise((done) => {
+      release = done
+    })
+  }
+  const view = createView(doc, createGuideKit, request)
+  t.after(() => view.destroy())
+  view.present(active)
+  const running = doc.querySelector('[data-intent="use"]').onclick()
+  await entered
+  await new Promise((done) => setImmediate(done))
+  assert.ok(doc.querySelector('[data-intent="retry"]'))
+  await doc.querySelector('[data-intent="cancel"]').onclick()
+  release({ ...active, status: 'completed' })
+  await running
+  assert.equal(doc.querySelector('progress').value, 0)
+  assert.ok(doc.querySelector('[data-intent="replay"]'))
+})

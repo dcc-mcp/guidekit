@@ -2,6 +2,33 @@
 
 A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
 
+## 双击运行离线练习
+
+构建完成后，在支持 WebAssembly 的现代浏览器中双击本地文件。每份 HTML 都包含同一 Rust Runtime、Web SDK 和一门课程。运行时无需 Agent、模型、本地服务或网络。
+
+| 文件 | 练习 |
+| --- | --- |
+| `examples/offline/dist/static-client.html` | 打开工作台 → 设置 → 启用自动保存 → 返回并验证 |
+| `examples/offline/dist/wecom.html` | 模拟企业微信工作台 → 智能机器人 → 人工环节 → 返回并主动验证本轮模拟订阅 |
+
+Git 只收录源码和锁文件。首次打包需要 VX、Rust、wasm32-unknown-unknown 标准库、Node 22 和 esbuild，准备依赖可能联网。按 [WASM 构建说明](adapters/wasm/README.md) 和 [离线打包步骤](examples/offline/README.md) 生成两份文件。Windows 可从仓库根目录运行以下命令，使用已安装的 Rust 1.98.0 MSVC 工具链。
+
+```powershell
+pwsh -NoProfile -File adapters/wasm/build.ps1 -Native
+Set-Location sdk
+vx node npm.cjs ci --ignore-scripts --no-audit --no-fund
+vx node npm.cjs run build
+Set-Location ../examples/offline
+vx node ../../sdk/npm.cjs ci --ignore-scripts --no-audit --no-fund
+vx node build.mjs static-client
+vx node build.mjs wecom
+vx node --test verify.mjs recovery.test.mjs
+```
+
+离线进度保存在当前标签页的历史记录里。刷新后只恢复已验证的练习状态。关闭标签页、清理历史或禁用存储可能丢失进度。时钟回拨、课程不匹配或存档损坏会暂停恢复并保留存档。校准后重新尝试，或明确放弃后重新开始。验证中断需重新发起，过期请求不会延长。存档只供练习，不能用于生产授权或证明真实连接。
+
+以下回环桥适合联调 JSONL 和原生进程，与离线文件各自独立。
+
 ## Agent-free runtime and local courses
 
 The Rust [Runtime](docs/architecture/runtime-surfaces.md) runs typed steps without an agent, network dependency or model. Existing evaluate_json, the evaluate command, the Web SDK and Blender lesson retain their original contracts. The [session protocol](docs/protocol/cross-surface-session.md) includes event and course schemas, JSONL examples and recovery rules.

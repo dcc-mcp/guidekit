@@ -37,9 +37,9 @@ export class SurfaceAdapter {
     const control = this.#control(step)
     return control.read() === true
   }
-  async verify(step, receipt) {
+  async verify(step, receipt, signal) {
     if (step.kind !== 'verify') throw Error('not_verifiable')
-    return this.#control(step).verify(receipt)
+    return this.#control(step).verify(receipt, signal)
   }
 }
 

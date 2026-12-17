@@ -5,6 +5,7 @@ export function createView(doc, createGuideKit, request) {
     guide = byId('guide'),
     controls = byId('session'),
     tools = byId('tools')
+  let generation = 0
   let kit,
     busy = false
   function append(parent, tag, text) {
@@ -33,22 +34,54 @@ export function createView(doc, createGuideKit, request) {
       node.onclick = async () => {
         if (busy || !node.isConnected) return
         busy = true
+        const ticket = ++generation
+        let pendingTimer
         const buttons = doc.querySelectorAll('button')
         for (const b of buttons) b.disabled = true
         try {
-          const result = await request({ binding, action })
+          const response = action === 'refresh' ? request() : request({ binding, action })
+          if (
+            step.kind === 'verify' &&
+            status === 'active' &&
+            ['use', 'test-failure'].includes(action)
+          ) {
+            pendingTimer = setTimeout(async () => {
+              if (ticket !== generation || !node.isConnected) return
+              try {
+                const pending = await request()
+                if (
+                  ticket === generation &&
+                  node.isConnected &&
+                  pending.status === 'verifying' &&
+                  pending.binding.session_id === binding.session_id &&
+                  pending.binding.seq === binding.seq + 1
+                ) {
+                  present(pending)
+                  busy = false
+                }
+              } catch {
+                /* original request is bounded */
+              }
+            }, 200)
+          }
+          const result = await response
+          if (ticket !== generation) return
           present(result)
           if (result.status === 'active' && result.step.kind !== 'private') focus(result.step.anchor)
         } catch {
+          if (ticket !== generation) return
           try {
-            present(await request())
+            const latest = await request()
+            if (ticket !== generation) return
+            present(latest)
           } catch {
             /* leave manual reload available */
           }
           byId('notice').textContent = '本次操作未确认。请检查当前步骤，必要时刷新页面。'
         } finally {
+          clearTimeout(pendingTimer)
           for (const b of buttons) b.disabled = false
-          busy = false
+          if (ticket === generation) busy = false
         }
       }
       return node
@@ -88,6 +121,14 @@ export function createView(doc, createGuideKit, request) {
       button(controls, '结束', 'cancel')
       return
     }
+    if (status === 'verifying') {
+      append(stage, 'h2', '正在等待验证回执')
+      append(stage, 'p', '可中断本次验证再重试。旧回执不会用于新请求。')
+      button(stage, '中断并重试', 'retry', true)
+      button(tools, '刷新状态', 'refresh')
+      button(controls, '结束', 'cancel')
+      return
+    }
     button(controls, '暂停', 'pause')
     button(controls, '结束', 'cancel')
     if (status === 'expired' || status === 'failed') {
@@ -112,6 +153,7 @@ export function createView(doc, createGuideKit, request) {
     append(stage, 'h2', state.label ?? '找不到当前目标')
     for (const line of state.summary) append(stage, 'p', line)
     if (!state.label) {
+      button(tools, '重新检测目标', 'refresh', true)
       byId('notice').textContent = '请恢复目标控件，刷新后重试。未跳过当前步骤。'
       return
     }
@@ -145,6 +187,7 @@ export function createView(doc, createGuideKit, request) {
     focus,
     resolveAnchor,
     destroy() {
+      generation++
       kit?.destroy()
       for (const el of [stage, guide, controls, tools]) el.replaceChildren()
     },

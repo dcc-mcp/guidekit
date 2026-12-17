@@ -27,7 +27,7 @@ export interface ObservationPort {
   observe(step: Step): boolean
   openExternal(step: Step): string
   returnTo(step: Step): string
-  verify(step: Step, request: Binding): Promise<{ binding: Binding; ok: boolean }>
+  verify(step: Step, request: Binding, signal?: AbortSignal): Promise<{ binding: Binding; ok: boolean }>
 }
 
 export interface PresentationPort<Anchor, Snapshot> {

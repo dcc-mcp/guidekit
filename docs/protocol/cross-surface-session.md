@@ -25,3 +25,11 @@ Every command uses an `op` field. Start and restore are mutually exclusive. All 
 The handoff and return inputs carry target, and create waiting and returning states respectively. Each transition requires a destination surface.enter before advancing. A five-minute deadline spans the entire excursion, including manual processing. A new five-minute deadline starts for each explicit check. The clock continues while paused. An expired attempt can be retried, never resumed. Errors do not echo requests. On a rejected event fetch state with a new trusted timestamp to see any independent timeout.
 
 A save reply contains a journal with the trusted course, starting time, last host time and validated event history. Pass this journal in `{"op":"restore","journal":...,"now":...}` to a new process. Events are validated again, including original timestamps. Protect journals from modification and rollback in the host. The example HTTP surface cannot read, write, or upload journals. Do not log raw rejected input. Never derive authorization from knowledge of the next sequence or correlation ID.
+
+## Interruption and private boundaries
+
+The host must never adjust the Rust clock backwards, rebase the original deadline, or use an old timestamp to accept a successful receipt. The sample remembers its trusted high-water mark. During rollback it permits reads, cancellation and fail-closed interruption only. An invalid restore leaves browser storage unchanged until the user explicitly discards the bookmark or restores it successfully.
+
+Adapter verification runs outside the serialized writer. It has a ten-second host timeout in addition to the protocol deadline. The host rechecks the complete binding and time before committing a verdict. Cancellation or retry detaches the old attempt. A fresh host restoring a verifying snapshot reports failure first because the original provider is gone. Focus never verifies a step.
+
+The private boundary uses no adapter lookup, observation, presentation overlay or input capture inside the external surface. Acknowledgement consumes only the bound checkpoint. If the next surface is missing, the host waits at that step with retry and cancellation available.
