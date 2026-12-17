@@ -148,3 +148,33 @@ kit.setLocale('en', {messages:{en:{'course.heading':'Hello {name}', 'course.body
 ```
 
 The earlier Quick Start uses literal strings. Literals remain unchanged even if they look like a key or contain braces. For descriptors, each locale tries the host function, then the matching flat catalog. System controls additionally use built-ins. Locale candidates use canonical BCP 47 tags, then less specific forms, then fallbackLocale (English by default). Invalid locale input uses the fallback. Chinese region tags infer the script with Intl.Locale. Explicit script wins. Traditional Chinese never implicitly uses bare zh or a Simplified Chinese fallback. Use zh-Hans and zh-Hant catalogs for shared regional strings. Missing content uses defaultText or an empty string. Include defaultText for messages that must stay visible while switching incomplete catalogs. A guide without resolvable content is not shown. Guide IDs, event names, action IDs, anchor IDs and history keys never depend on locale.
+
+## Locale refresh and performance
+
+Calling `kit.setLocale(kit.locale)` with no overrides is a no-op. Use `kit.setLocale(kit.locale, {})` after the current translator or dictionary changes in place. This explicitly refreshes the locale index, labels and layout. To move a target without retranslating call `kit.refresh()`. Locale plans and parsed tags each have a 64-entry cap. A WeakMap indexes catalog names by dictionary identity. User-specific translations are never cached globally. Provide a new dictionary object when adding locale keys or refresh explicitly.
+
+Run in sdk/ after the build steps above. The first command measures the local SDK. The following commands extract a clean baseline and rotate both versions through the same workload. Use a checkout with the baseline commit available.
+
+```powershell
+vx node bench.mjs
+$dir = Join-Path $env:TEMP ("guidekit-baseline-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $dir | Out-Null
+vx git archive --format=zip --output="$dir/base.zip" db642b823e8104b86b3dd91b222a14a0b8dee783:sdk
+Expand-Archive -LiteralPath "$dir/base.zip" -DestinationPath "$dir/base"
+vx node bench.mjs "$dir/base" .
+```
+
+Set REPORT to a new filename to preserve results. Existing reports are never overwritten. Local reports include SDK paths and CPU model, review before sharing. The [recorded sample](benchmark.json) removes local paths and CPU details. Its baseline and candidate hashes cover the exact runtime files read during the comparison. Git checkout line endings can change file hashes.
+
+Median microseconds per operation, Node 22.24.0 and jsdom 26.1.0, one paired run against db642b8. Each case uses 120 warmups then 600 samples in rotating blocks of 30. The clock surrounds the synchronous operation only. Assertions check rendered content, panel identity and suppressed exposures outside the timed region.
+
+| Case | Before | After |
+| --- | ---: | ---: |
+| Identical locale, popover | 685.9 | 0.1 |
+| Real zh-CN / en-US / ja-JP switch, popover | 769.5 | 659.1 |
+| Real switch, banner | 56.5 | 32.7 |
+| Recreate and start a previously dismissed version guide | 34.4 | 8.7 |
+| Update the dismissed guide | 2.6 | 2.6 |
+| Replay literal banner | 253.3 | 260.4 |
+
+The identical-locale result is near timer resolution. It skips all localization work and cannot predict actual language switching. In a separate 150-switch warm diagnostic, Intl.Locale constructions fell from 800 to zero. Both variants still performed 150 computed-style checks in jsdom. Real WebViews can use native checkVisibility. The measurements exclude browser paint, GPU work and user interaction. They do not estimate human productivity.

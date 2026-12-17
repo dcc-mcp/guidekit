@@ -56,9 +56,20 @@ export const isMessage = (m) =>
         !Array.isArray(m.params) &&
         Object.values(m.params).every((v) => ['number', 'string', 'boolean'].includes(typeof v)))))
 
+// Cache locale metadata only. Never retain user messages or translation results here.
+const locales = new Map()
+const plans = new Map()
+const indexes = new WeakMap()
+function remember(cache, key, data) {
+  if (cache.size >= 64) cache.delete(cache.keys().next().value)
+  cache.set(key, data)
+  return data
+}
 function parse(tag) {
+  if (!nonblank(tag)) return null
+  if (locales.has(tag)) return locales.get(tag)
   try {
-    return nonblank(tag) ? new Intl.Locale(tag) : null
+    return remember(locales, tag, new Intl.Locale(tag))
   } catch {
     return null
   }
@@ -91,42 +102,60 @@ function direction(locale) {
       : 'ltr')
   )
 }
+function plan(tag, fallbackTag) {
+  const fallback = parse(fallbackTag) ?? parse('en')
+  const locale = parse(tag) ?? fallback
+  const key = locale.toString() + '|' + fallback.toString()
+  if (plans.has(key)) return plans.get(key)
+  const candidates = tags(locale)
+  if (
+    locale.language !== 'zh' ||
+    fallback.language !== 'zh' ||
+    locale.maximize().script === fallback.maximize().script
+  )
+    candidates.push(...tags(fallback))
+  return remember(plans, key, {
+    name: locale.toString(),
+    chain: [...new Set(candidates)],
+    dir: direction(locale),
+  })
+}
+function indexFor(messages, force) {
+  if (!messages || typeof messages !== 'object') return null
+  if (!force && indexes.has(messages)) return indexes.get(messages)
+  const index = new Map()
+  for (const name of Object.keys(messages)) {
+    const locale = parse(name)
+    if (locale) index.set(locale.toString(), name)
+  }
+  indexes.set(messages, index)
+  return index
+}
 function interpolate(value, params) {
+  if (!value.includes('{')) return value
   return value.replace(/\{([\w.-]+)\}/g, (token, key) =>
     Object.hasOwn(params, key) ? String(params[key]) : token,
   )
 }
 export function createTranslator(options) {
-  let settings = { ...options },
-    locale,
-    chain,
-    catalogs,
-    dir
-  function set(tag, overrides = {}) {
-    settings = { ...settings, ...overrides }
-    const fallback = parse(settings.fallbackLocale) ?? new Intl.Locale('en')
-    locale = parse(tag) ?? fallback
-    const candidates = tags(locale)
-    if (
-      !(
-        locale.language === 'zh' &&
-        fallback.language === 'zh' &&
-        locale.maximize().script !== fallback.maximize().script
-      )
-    ) {
-      candidates.push(...tags(fallback))
+  let settings = options
+  let requested = options.locale ?? 'zh-Hans'
+  let current = plan(requested, settings.fallbackLocale)
+  let catalogs = indexFor(settings.messages, false)
+  function set(tag, overrides) {
+    if (overrides === undefined && (tag === requested || tag === current.name)) return false
+    if (overrides !== undefined) {
+      settings = { ...settings, ...overrides }
+      catalogs = indexFor(settings.messages, true)
     }
-    chain = [...new Set(candidates)]
-    catalogs = new Map()
-    for (const [name, entries] of Object.entries(settings.messages ?? {})) {
-      const valid = parse(name)
-      if (valid) catalogs.set(valid.toString(), entries)
-    }
-    dir = ['rtl', 'ltr'].includes(settings.dir) ? settings.dir : direction(locale)
+    const next = plan(tag, settings.fallbackLocale)
+    requested = tag
+    if (next.name === current.name && overrides === undefined) return false
+    current = next
+    return true
   }
-  set(options.locale ?? 'zh-Hans')
   function lookup(key, params, system) {
-    for (const tag of chain) {
+    for (const tag of current.chain) {
       let value
       try {
         value = settings.translate?.(key, params, tag)
@@ -134,7 +163,8 @@ export function createTranslator(options) {
         /* missing message */
       }
       if (nonblank(value) && value !== key) return interpolate(value, params)
-      const catalog = catalogs.get(tag)
+      const name = catalogs?.get(tag)
+      const catalog = name && settings.messages[name]
       if (catalog && Object.hasOwn(catalog, key) && nonblank(catalog[key]))
         return interpolate(catalog[key], params)
       if (system && builtins.has(tag) && Object.hasOwn(en, system))
@@ -165,10 +195,10 @@ export function createTranslator(options) {
     set,
     system,
     get locale() {
-      return locale.toString()
+      return current.name
     },
     get dir() {
-      return dir
+      return ['rtl', 'ltr'].includes(settings.dir) ? settings.dir : current.dir
     },
   }
 }

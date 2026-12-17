@@ -228,7 +228,7 @@ export function createController(config, view) {
     label: i18n.system,
     setLocale(locale, overrides) {
       if (disposed) return
-      i18n.set(locale, overrides)
+      if (!i18n.set(locale, overrides)) return
       if (active) view.localize?.(current(), api)
     },
     back() {

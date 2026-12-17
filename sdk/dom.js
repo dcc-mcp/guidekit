@@ -29,8 +29,12 @@ export function createDOMView(options) {
     if (!anchored.has(s.kind) && s.kind !== 'inline') return root.isConnected
     const el = target(s)
     if (!el?.isConnected || el.ownerDocument !== doc || el.closest('[hidden],[inert]')) return false
-    const style = win.getComputedStyle(el)
-    if (style.display === 'none' || style.visibility === 'hidden') return false
+    if (s.kind !== 'inline' && typeof el.checkVisibility === 'function') {
+      if (!el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })) return false
+    } else {
+      const style = win.getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden') return false
+    }
     if (s.kind === 'inline') return true
     const r = el.getBoundingClientRect()
     const center = (r.left + r.right) / 2
@@ -75,7 +79,7 @@ export function createDOMView(options) {
     panel.setAttribute('role', modal || floating ? 'dialog' : 'region')
     bind(() => {
       layer.lang = api.locale
-      layer.dir = api.dir
+      if (layer.dir !== api.dir) layer.dir = api.dir
       panel.setAttribute('aria-label', api.t(s.title) || api.label('guide'))
     })
     const controller = new win.AbortController()
@@ -195,6 +199,7 @@ export function createDOMView(options) {
       intersection?.unobserve(anchor)
       anchor = null
     }
+    let previousGeometry
     function layout() {
       if (!floating) return true
       if (!available(s)) {
@@ -219,7 +224,12 @@ export function createDOMView(options) {
       const r = el.getBoundingClientRect()
       const w = win.innerWidth,
         h = win.innerHeight
-      const pos = position(r, panel.offsetWidth, panel.scrollHeight + 2, w, h)
+      const width = panel.offsetWidth,
+        height = panel.scrollHeight + 2
+      const geometry = [r.left, r.right, r.top, r.bottom, r.width, r.height, width, height, w, h]
+      if (previousGeometry && geometry.every((v, i) => v === previousGeometry[i])) return true
+      previousGeometry = geometry
+      const pos = position(r, width, height, w, h)
       const { left, top, flip, maxHeight } = pos
       Object.assign(panel.style, { left: left + 'px', top: top + 'px', maxHeight: maxHeight + 'px' })
       arrow.dataset.edge = flip ? 'bottom' : 'top'

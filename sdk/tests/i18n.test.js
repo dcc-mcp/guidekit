@@ -180,3 +180,55 @@ test('unresolved content does not consume the launch budget', (t) => {
   kit.setLocale('en', { messages: { en: { empty: 'Ready' } } })
   assert.equal(kit.refresh(), true)
 })
+
+test('same locale is inert until an explicit reload, including a mutated catalog', (t) => {
+  const { make, get, w } = fixture(t)
+  const el = w.document.createElement('button')
+  w.document.body.append(el)
+  let top = 40,
+    calls = 0,
+    reads = 0
+  el.getBoundingClientRect = () => {
+    reads++
+    return { left: 60, right: 160, width: 100, top, bottom: top + 30, height: 30 }
+  }
+  const messages = { en: { title: 'Before' } }
+  const kit = make([{ kind: 'popover', anchor: 'a', title: { key: 'title' } }], {
+    messages,
+    locale: 'en-US',
+    resolveAnchor: () => el,
+    translate() {
+      calls++
+    },
+  })
+  kit.start()
+  const old = [calls, reads]
+  const node = get('.gk-panel')
+  kit.setLocale('en-US')
+  kit.setLocale('en-us')
+  assert.deepEqual([calls, reads], old)
+  messages['en-US'] = { title: 'After' }
+  top = 120
+  kit.setLocale('en-US', {})
+  assert.equal(get('.gk-title').textContent, 'After')
+  assert.equal(node.style.top, '162px')
+  top = 160
+  kit.setLocale('ja')
+  assert.equal(node.style.top, '202px')
+  assert.equal(get('.gk-title').textContent, 'Before')
+  assert.equal(get('.gk-panel'), node)
+  kit.setLocale('ja', { translate: (key) => (key === 'title' ? 'New translator' : undefined) })
+  assert.equal(get('.gk-title').textContent, 'New translator')
+  kit.destroy()
+})
+
+test('shared catalog index never shares user strings or callback output', (t) => {
+  const { make } = fixture(t)
+  const shared = { en: { title: 'Default' } }
+  const before = make([], { locale: 'en', messages: shared, translate: () => 'Local user' })
+  const after = make([], { locale: 'en', messages: shared })
+  assert.equal(before.t({ key: 'title' }), 'Local user')
+  assert.equal(after.t({ key: 'title' }), 'Default')
+  shared.en = { title: 'Updated' }
+  assert.equal(after.t({ key: 'title' }), 'Updated')
+})
