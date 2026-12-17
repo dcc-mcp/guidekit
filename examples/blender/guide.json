@@ -1,0 +1,26 @@
+{
+  "id": "blender.column",
+  "version": 1,
+  "steps": [
+    {
+      "id": "plane",
+      "condition": "column.plane",
+      "instruction": "鼠标移到视图，Shift+A → 网格 → 平面（Mesh → Plane）"
+    },
+    {
+      "id": "edit",
+      "condition": "column.edit",
+      "instruction": "按 Tab 进入编辑模式，按 A 全选。"
+    },
+    {
+      "id": "extrude",
+      "condition": "column.extrude",
+      "instruction": "按 E，按 Z，输入 2，按回车确认。"
+    },
+    {
+      "id": "finish",
+      "condition": "column.finish",
+      "instruction": "高度正确。按 Tab 返回对象模式。"
+    }
+  ]
+}

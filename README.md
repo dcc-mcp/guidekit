@@ -1,0 +1,34 @@
+# GuideKit
+
+A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
+
+## Quick start
+
+From a checkout with [VX](https://github.com/loonghao/vx) and a Rust toolchain, run in PowerShell
+
+```powershell
+vx cargo test --locked -- --nocapture
+'{"guide":{"id":"sample","version":1,"steps":[{"id":"ready","instruction":"Connect","condition":"connected"}]},"facts":{}}' | vx cargo run --locked --quiet -- evaluate
+```
+
+The integration test exercises both the library and CLI for every examples/*/guide.json. See [contract and decisions](CONTRACT.md).
+
+## Blender 中文课程
+
+Windows 下双击 [examples/blender/start.cmd](examples/blender/start.cmd)。需要 VX、Rust 构建环境、Blender 5.1。默认路径为 C:\Program Files\Blender Foundation\Blender 5.1\blender.exe，可用 DCC_BUDDY_BLENDER 指定完整路径。首次构建和准备 uv、Python 3.13 可能联网。使用临时配置的新进程，仅移除新出厂场景的默认物体。请勿打开工作文件。
+
+在 3D 视图按 Shift+A → Mesh → Plane，Tab 进入编辑，A 全选，E → Z → 2 → Enter，Tab 退出。左下方按场景数据提示，错误时按提示恢复。练习检测默认原点、尺寸、拓扑和模式。每 150 ms 采样，无法确认每个按键。顶部「帮我做这一步」仅尝试当前步骤，可按 Ctrl+Z 撤销。异常状态请先手动修正。保存或加载文件后停用帮助。
+
+点击「语音帮忙」，等「正在听」出现后 5 秒内说「你来帮我做」。再点「停止收音」可取消。一次只执行一步，冷却一秒。仅该按钮启动默认麦克风。本地限定词表可能误判相似声音，音频不上传、不写盘。需要 Windows PowerShell 5.1、System.Speech 简体中文桌面识别器和录音权限。语音不可用时仍可手动操作。
+
+```powershell
+.\examples\blender\start.cmd --verify
+.\examples\blender\start.cmd --verify-voice
+.\examples\blender\start.cmd --static
+```
+
+前两条分别验证后台建模与额外的合成语音闭环。语音测试需要中文桌面合成音色，仅用内存流，不访问麦克风或扬声器。第三条启动静态说明对照。完成后在课程目录追加 blender-runs.jsonl，记录耗时、异常次数、帮助次数和模式。后台测试记录仅存临时目录。合成语音通过不代表真人准确率或人工提效。
+
+## Sources
+
+Blender adapter adapted from the DCC Buddy example developed in dcc-mcp/dcc-cua (MIT, see LICENSE). artwork.lock records dcc-mcp/artwork revision and SHA-256 design references. No portraits, fonts, audio or application binaries are distributed.
