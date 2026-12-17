@@ -1,6 +1,6 @@
 # GuideKit Web SDK v1
 
-Import from the pinned repository subdirectory sdk/ (copy the directory into a vendor folder or install a local tarball). Browser ESM, no React dependency. Files index.js, index.d.ts, guidekit.css, core.js and dom.js ship as source. Package name @dcc-mcp/guidekit. Relative imports also work.
+Import from the pinned repository subdirectory sdk/ (copy the directory into a vendor folder or install a local tarball). Browser ESM, no React dependency. Files index.js, index.d.ts, guidekit.css, i18n.js, core.js and dom.js ship as source. Package name @dcc-mcp/guidekit. Relative imports also work.
 
 ```ts
 import { createGuideKit } from './vendor/guidekit/index.js'
@@ -93,3 +93,58 @@ portal && createPortal(<ConnectionPanel onClose={portal.close} />, portal.contai
 `trigger: "upgrade"` uses explicit `Options.previousVersion?: string` supplied by the host. Require strictly newer numeric major.minor[.patch] releases. First install, same version, rollback, unknown or prerelease values do not match. Keep version for exact-version delivery. `Options.autoBudget?: number` defaults to 1 per controller for first/version/revision/upgrade/condition. Explicit host events, requested snooze reminders and manual replays are independent of this launch budget. At most eight waiting event guides are retained by priority, coalesced by guide ID. Recheck facts and history before delivery. Dismissal, completion or snooze drains queued events in a microtask.
 
 When an anchor disappears or is not ready between steps the old surface is removed, current() returns null and onChange(null) fires. refresh() retries the waiting step, dismiss() cancels even while waiting, replay() can replace it. Storage is reread before delivery. Explicit host callbacks may call complete() synchronously.
+
+## Localization contract
+
+```ts
+export type Params = Readonly<Record<string, string | number | boolean>>
+export type Message = string | { key: string; params?: Params; defaultText?: string }
+export type Translator = (key: string, params: Params, locale: string) => string | null | undefined
+export type Messages = Readonly<Record<string, Readonly<Record<string, string>>>>
+export interface LocaleOptions {
+  locale?: string
+  fallbackLocale?: string
+  dir?: 'auto' | 'ltr' | 'rtl'
+  translate?: Translator
+  messages?: Messages
+}
+// Options extends LocaleOptions. GuideKit adds:
+interface LocalizedKit {
+setLocale(locale: string, overrides?: Omit<LocaleOptions, 'locale'>): void
+t(message: Message): string
+back(): boolean
+readonly locale: string
+readonly dir: 'ltr' | 'rtl'
+}
+```
+
+Step.title, badge, body, nextLabel, action/item label, survey options and Options.labels accept Message. Active.step keeps raw messages. Use api.t(message) for trusted host content. The DOM renderer updates its own nodes in place. The host owns localization inside mountContent. Call kit.setLocale(language) from your existing language subscription, or pass a refreshed translate/messages in overrides. No remount, second exposure or onChange. Default locale zh-Hans, fallback en. System keys are guidekit.guide, close, later, next, back, done, expand, progress, step, checked and unchecked (all prefixed guidekit.). Progress and step receive {current,total}, checked/unchecked receive {label}. Plain text templates use {name}. Return null, undefined or the unchanged key for missing translations. Only plain text is rendered.
+
+### Use an existing translation service
+
+```ts
+// appI18n is your host adapter. Use its exact-locale lookup, without automatic fallback.
+const kit = createGuideKit({
+  ...options,
+  locale: appI18n.language,
+  translate: (key, params, language) => appI18n.lookupExact(language, key, params) ?? null,
+  labels: { close: { key: 'common.close', defaultText: 'Close' } }
+})
+kit.start()
+const unsubscribe = appI18n.onLanguageChanged(language => kit.setLocale(language))
+// On teardown call unsubscribe() and kit.destroy().
+```
+
+The host translator is synchronous. Resolve asynchronous catalogs first, then call setLocale with the new messages. Supply exact-locale results so an external framework's fallback does not override script selection. Use the host for ICU plural rules, number formatting and rich React content. Use the optional View.localize(active, api) for custom renderers. Survey options with message descriptors return their stable key in action detail.value. String options retain their original value.
+
+### Plain JS and legacy text
+
+```js
+import { localizedExample } from './sdk/example.js'
+const kit = localizedExample(document.querySelector('main'), 'zh-HK')
+kit.setLocale('ar') // Existing nodes switch to RTL, including the logical end sidebar.
+kit.setLocale('en', {messages:{en:{'course.heading':'Hello {name}', 'course.body':'Choose a tool.'}}})
+// kit.destroy() on unmount
+```
+
+The earlier Quick Start uses literal strings. Literals remain unchanged even if they look like a key or contain braces. For descriptors, each locale tries the host function, then the matching flat catalog. System controls additionally use built-ins. Locale candidates use canonical BCP 47 tags, then less specific forms, then fallbackLocale (English by default). Invalid locale input uses the fallback. Chinese region tags infer the script with Intl.Locale. Explicit script wins. Traditional Chinese never implicitly uses bare zh or a Simplified Chinese fallback. Use zh-Hans and zh-Hant catalogs for shared regional strings. Missing content uses defaultText or an empty string. Include defaultText for messages that must stay visible while switching incomplete catalogs. A guide without resolvable content is not shown. Guide IDs, event names, action IDs, anchor IDs and history keys never depend on locale.

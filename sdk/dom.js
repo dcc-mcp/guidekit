@@ -20,10 +20,9 @@ export function createDOMView(options) {
   const doc = root.ownerDocument,
     win = doc.defaultView
   const target = (s) => options.resolveAnchor?.(s.anchor)
-  const node = (tag, cls, label) => {
+  const element = (tag, cls) => {
     const el = doc.createElement(tag)
     if (cls) el.className = 'gk-' + cls
-    if (label) el.textContent = label
     return el
   }
   function available(s) {
@@ -45,9 +44,24 @@ export function createDOMView(options) {
       Math.max(r.top, win.innerHeight - r.bottom) >= 120
     )
   }
-  let cleanup, refresh
+  let cleanup, refresh, localize
   function show(snapshot, api, action) {
     const { step: s, index, total } = snapshot
+    const updates = []
+    const bind = (fn) => {
+      updates.push(fn)
+      fn()
+    }
+    const node = (tag, cls, label) => {
+      const el = element(tag, cls)
+      if (label)
+        bind(() => {
+          const value = typeof label === 'function' ? label() : api.t(label)
+          if (el.textContent !== value) el.textContent = value
+        })
+      return el
+    }
+    const progress = { current: index + 1, total }
     const modal = s.kind === 'modal' || s.kind === 'survey' || s.kind === 'sidebar'
     const floating = anchored.has(s.kind)
     const previous = doc.activeElement
@@ -59,15 +73,11 @@ export function createDOMView(options) {
     panel.id = id
     panel.tabIndex = -1
     panel.setAttribute('role', modal || floating ? 'dialog' : 'region')
-    panel.setAttribute('aria-label', s.title || options.labels?.guide || '引导')
-    const labels = {
-      close: '关闭',
-      later: '稍后',
-      next: '下一步',
-      done: '完成',
-      expand: '查看提示',
-      ...options.labels,
-    }
+    bind(() => {
+      layer.lang = api.locale
+      layer.dir = api.dir
+      panel.setAttribute('aria-label', api.t(s.title) || api.label('guide'))
+    })
     const controller = new win.AbortController()
     const listen = (el, event, fn, capture = false) =>
       el.addEventListener(event, fn, { capture, signal: controller.signal })
@@ -78,12 +88,16 @@ export function createDOMView(options) {
       return el
     }
     const caption = node('div', 'caption')
-    if (total > 1 && !options.hostControls)
-      caption.append(node('span', 'count', index + 1 + ' / ' + total))
+    if (total > 1 && !options.hostControls) {
+      const count = node('span', 'count', () => api.label('progress', progress))
+      count.setAttribute('role', 'img')
+      bind(() => count.setAttribute('aria-label', api.label('step', progress)))
+      caption.append(count)
+    }
     if (s.badge && !options.hostControls) caption.append(node('span', 'badge', s.badge))
     if (s.title && !options.hostControls) caption.append(node('strong', 'title', s.title))
     const close = button('×', api.dismiss, 'close')
-    close.setAttribute('aria-label', labels.close)
+    bind(() => close.setAttribute('aria-label', api.label('close')))
     if (!options.hostControls) caption.append(close)
     if (caption.childElementCount) panel.append(caption)
     const message = node('div', 'message', s.body)
@@ -96,7 +110,17 @@ export function createDOMView(options) {
       const list = node('ul', 'list')
       for (const item of s.items) {
         const row = node('li')
-        const control = button((item.done ? '✓ ' : '○ ') + item.label, () => action(item.id), 'item')
+        const control = button(
+          () => (item.done ? '✓ ' : '○ ') + api.t(item.label),
+          () => action(item.id),
+          'item',
+        )
+        bind(() =>
+          control.setAttribute(
+            'aria-label',
+            api.label(item.done ? 'checked' : 'unchecked', { label: api.t(item.label) }),
+          ),
+        )
         control.disabled = !!item.done
         row.append(control)
         list.append(row)
@@ -106,14 +130,27 @@ export function createDOMView(options) {
     const controls = node('div', 'controls')
     if (s.kind === 'survey') {
       for (const value of s.options) {
-        controls.append(button(value, () => action('answer', value)))
+        controls.append(
+          button(value, () => action('answer', typeof value === 'string' ? value : value.key)),
+        )
       }
     }
     for (const a of s.actions ?? []) controls.append(button(a.label, () => action(a.id)))
-    if (!['toast', 'inline'].includes(s.kind)) controls.append(button(labels.later, () => api.snooze()))
+    if (index > 0) controls.append(button(() => api.label('back'), api.back, 'back'))
+    if (!['toast', 'inline'].includes(s.kind))
+      controls.append(
+        button(
+          () => api.label('later'),
+          () => api.snooze(),
+        ),
+      )
     if (!s.advanceOn)
       controls.append(
-        button(s.nextLabel ?? (index + 1 < total ? labels.next : labels.done), api.next, 'primary'),
+        button(
+          () => api.t(s.nextLabel) || api.label(index + 1 < total ? 'next' : 'done'),
+          api.next,
+          'primary',
+        ),
       )
     const content = node('div', 'content')
     if (options.mountContent) panel.append(content)
@@ -132,7 +169,7 @@ export function createDOMView(options) {
       },
       'dot',
     )
-    dot.setAttribute('aria-label', s.title || labels.expand)
+    bind(() => dot.setAttribute('aria-label', api.t(s.title) || api.label('expand')))
     dot.setAttribute('aria-controls', id)
     dot.setAttribute('aria-expanded', 'false')
     if (s.kind === 'hotspot') {
@@ -270,6 +307,10 @@ export function createDOMView(options) {
         api.dismiss()
       }
     })
+    localize = () => {
+      for (const update of updates) update()
+      layout()
+    }
     if (options.mountContent) {
       disposeContent = options.mountContent(content, snapshot, api)
       if (controller.signal.aborted) {
@@ -299,10 +340,11 @@ export function createDOMView(options) {
   return {
     available,
     show,
+    localize: () => localize?.(),
     refresh: () => refresh?.() ?? false,
     clear() {
       const dispose = cleanup
-      cleanup = refresh = null
+      cleanup = refresh = localize = null
       dispose?.()
     },
   }

@@ -87,3 +87,37 @@ export function mountExample(root) {
     root.replaceChildren()
   }
 }
+
+// Plain JS dictionaries and a host translator can coexist. The caller owns locale subscriptions.
+export function localizedExample(root, locale, translate) {
+  const kit = createGuideKit({
+    product: 'guidekit-example',
+    user: 'local',
+    version: '1',
+    root,
+    locale,
+    translate,
+    messages: {
+      en: { 'course.heading': 'Welcome, {name}', 'course.body': 'Choose a tool.' },
+      'zh-Hans': { 'course.heading': '欢迎，{name}', 'course.body': '选择一个工具。' },
+      'zh-Hant': { 'course.heading': '歡迎，{name}', 'course.body': '選取一個工具。' },
+      ar: { 'course.heading': 'مرحبًا، {name}', 'course.body': 'اختر أداة.', 'guidekit.done': 'تم' },
+    },
+    guides: [
+      {
+        id: 'localized',
+        trigger: 'manual',
+        steps: [
+          {
+            kind: 'banner',
+            title: { key: 'course.heading', params: { name: 'Alex' }, defaultText: 'Welcome' },
+            body: { key: 'course.body' },
+            badge: 'GuideKit',
+          },
+        ],
+      },
+    ],
+  })
+  kit.replay('localized')
+  return kit
+}

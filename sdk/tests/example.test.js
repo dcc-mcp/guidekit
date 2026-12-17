@@ -33,3 +33,20 @@ test('example mounts and advances only on host event', (t) => {
   cleanup()
   assert.equal(root.childElementCount, 0)
 })
+
+import { localizedExample } from '../example.js'
+test('localization demo accepts existing host translator or plain catalogs', (t) => {
+  const { window: w } = new JSDOM('<main></main>')
+  t.after(() => w.close())
+  const root = w.document.querySelector('main')
+  const kit = localizedExample(root, 'zh-HK')
+  assert.equal(root.querySelector('.gk-title').textContent, '歡迎，Alex')
+  kit.setLocale('ar')
+  assert.equal(root.querySelector('.gk-primary').textContent, 'تم')
+  kit.setLocale('en', {
+    translate: (key, p) => (key === 'course.heading' ? 'Hello ' + p.name : undefined),
+  })
+  assert.equal(root.querySelector('.gk-title').textContent, 'Hello Alex')
+  assert.equal(root.querySelector('.gk-badge').textContent, 'GuideKit')
+  kit.destroy()
+})

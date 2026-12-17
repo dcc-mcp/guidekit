@@ -17,13 +17,14 @@
     "index.js",
     "index.d.ts",
     "core.js",
+    "i18n.js",
     "dom.js",
     "guidekit.css",
     "SDK.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "node --check index.js && node --check core.js && node --check dom.js && tsc -p tsconfig.json",
+    "build": "node --check index.js && node --check i18n.js && node --check core.js && node --check dom.js && tsc -p tsconfig.json",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
