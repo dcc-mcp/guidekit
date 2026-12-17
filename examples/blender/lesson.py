@@ -20,6 +20,27 @@ if [(s["id"], s["condition"]) for s in GUIDE["steps"]] != [(a, "column."+a) for 
     raise ValueError("Guide does not match the Blender adapter")
 
 
+STATES = ("empty", "plane", "edit", "raised", "object")
+ENGINE = HERE.parents[1] / "target/debug/guidekit.exe"
+
+
+def validate_response(result, state, previous):
+    # The adapter accepts only an engine decision consistent with the observed geometry.
+    if not isinstance(result, dict):
+        raise ValueError("invalid engine response")
+    if result.get("status") == "completed":
+        if state != "object" or result != dict(status="completed", step_id=None, event="completed"):
+            raise ValueError("unexpected completion")
+        return 4
+    index = ACTIONS.index(result.get("step_id"))
+    event = "advanced" if index > previous else "recovery" if index < previous else "unchanged"
+    if (state != STATES[index] or result.get("status") != "active"
+            or result.get("instruction") != GUIDE["steps"][index]["instruction"]
+            or result.get("event") != event):
+        raise ValueError("inconsistent engine response")
+    return index
+
+
 def evaluate(state, previous):
     facts = {
         "column.plane": state != "empty",
@@ -29,13 +50,16 @@ def evaluate(state, previous):
     }
     request = dict(guide=GUIDE, facts=facts, previous_step=ACTIONS[previous])
     result = subprocess.run(
-        [str(HERE.parents[1] / "target/debug/guidekit.exe"), "evaluate"],
+        [str(ENGINE), "evaluate"],
         input=json.dumps(request).encode(), capture_output=True, check=True,
         timeout=3, creationflags=subprocess.CREATE_NO_WINDOW)
-    return json.loads(result.stdout)
+    response = json.loads(result.stdout)
+    return validate_response(response, state, previous), response
 
 
 FIX = {
+    "engine": "引导服务响应异常。已暂停帮助，正在重试。",
+    "skipped": "漏过了模式检查。按 Tab 切回上一步，等提示更新。",
     "wrong": "添加的不是网格。Ctrl+Z 撤销，再添加平面。",
     "position": "平面偏移或尺寸不对。Ctrl+Z 撤销，Shift+C 归中游标。",
     "exit": "还没有挤出就退出了。按 Tab 回到编辑模式。",
@@ -105,23 +129,46 @@ class Lesson:
         self.enabled = True
         self.scene_id = bpy.context.scene.session_uid
         self.plane_id = None
-        self.instruction = evaluate("empty", 0)["instruction"]
-        self.last = "empty"
+        self.instruction = ""
+        self.last = None
+        self.retry_at = 0
+        self.update("empty")
+
+    def decide(self, state):
+        try:
+            return evaluate(state, self.step)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            self.last = None
+            self.problem = "engine"
+            self.changed = time.monotonic()
+            self.retry_at = self.changed + 2
+            if hasattr(self, "voice"):
+                self.voice.stop("引导服务异常，语音请求已取消。")
+            return None
 
     def update(self, state):
         if self.step == 4:
             return
-        if state == self.last:
+        if time.monotonic() < self.retry_at or state == self.last:
             return
         self.last = state
         step = None
+        recovery = False
         if state in ("raised", "object") and self.step < 2:
             state = "early"
-        if state not in FIX:
-            result = evaluate(state, self.step)
-            step = 4 if result["status"] == "completed" else ACTIONS.index(result["step_id"])
-            self.instruction = result.get("instruction", "")
-        if step in (0, 1) and result["event"] == "recovery":
+        if state in STATES:
+            decision = self.decide(state)
+            if decision is None:
+                return
+            step, result = decision
+            if step > self.step + 1:
+                step, state = None, "skipped"
+            else:
+                self.instruction = result.get("instruction", "")
+                recovery = result["event"] == "recovery"
+        elif state not in FIX:
+            state = "shape"
+        if recovery and step in (0, 1):
             self.problem = "lost" if not step else "exit"
             self.errors += 1
             self.step = step
@@ -162,6 +209,8 @@ def transforming(context):
 
 
 def eligible(context, lesson):
+    if lesson.problem == "engine" or time.monotonic() < lesson.retry_at:
+        return False
     if not lesson.enabled or lesson.summary or bpy.data.filepath or len(bpy.data.scenes) != 1:
         return False
     scene = context.scene
@@ -170,7 +219,7 @@ def eligible(context, lesson):
     if context.window and getattr(context.window, "modal_operators", ()):
         return False
     state = read_state(context)
-    if state != ("empty", "plane", "edit", "raised")[lesson.step]:
+    if state != STATES[lesson.step]:
         return False
     if state == "empty":
         return not bpy.data.objects and (context.collection or context.scene.collection).is_editable
@@ -194,11 +243,13 @@ class VoiceRequest:
         self.message = ""
         self.until = 0
         self.cooldown = 0
+        self.dispatch_deadline = None
 
     def token(self, context):
         obj = context.view_layer.objects.active
         return (context.scene.session_uid, self.lesson.step, self.lesson.changed,
-                self.lesson.assists, read_state(context), obj.session_uid if obj else None)
+                self.lesson.assists, read_state(context), obj.session_uid if obj else None,
+                obj.data.session_uid if obj and obj.type == "MESH" else None)
 
     def start(self, context, mode="Listen"):
         if self.child or time.monotonic() < self.cooldown:
@@ -248,10 +299,15 @@ class VoiceRequest:
         lines = self.child.stdout.read().splitlines()
         if self.child.returncode:
             return self.stop("语音不可用，请检查中文语音组件和麦克风权限。")
-        if lines[:2] != [b"READY", b"HELP"]:
+        if lines != [b"READY", b"HELP"]:
             return self.stop("没有听清指定口令，未操作。请点语音重试。")
         self.stop("当前步骤无法安全执行，请手动继续。")
-        if eligible(context, self.lesson) and bpy.ops.dcc_buddy.help_step() == {"FINISHED"}:
+        self.dispatch_deadline = self.deadline
+        try:
+            done = eligible(context, self.lesson) and bpy.ops.dcc_buddy.help_step() == {"FINISHED"}
+        finally:
+            self.dispatch_deadline = None
+        if done and self.lesson.problem != "engine":
             self.message = "收到「你来帮我做」，已完成一步。接下来由你操作。"
 
 
@@ -284,6 +340,12 @@ def test_voice(context, lesson):
     voice = lesson.voice
     icons = bpy.types.UILayout.bl_rna.functions["operator"].parameters["icon"].enum_items
     assert "SOUND" in icons
+    assert voice.start(context, "Test")
+    voice.child.kill()
+    voice.child.wait(timeout=5)
+    voice.poll(context)
+    assert not voice.child and not lesson.assists and "不可用" in voice.message
+    voice.cooldown = 0
     assert voice.start(context, "Test")
     voice.stop()
     voice.poll(context)
@@ -329,7 +391,14 @@ def register_help(lesson):
                 return {"CANCELLED"}
             if lesson.voice.child:
                 lesson.voice.stop("已切换到手动帮助，语音已取消。")
-            step = lesson.step
+            decision = lesson.decide(read_state(context))
+            if decision is None or decision[0] != lesson.step:
+                self.report({"WARNING"}, "引导服务无法确认当前步骤，本次未操作。")
+                return {"CANCELLED"}
+            deadline = lesson.voice.dispatch_deadline
+            if deadline and time.monotonic() >= deadline:
+                return {"CANCELLED"}
+            step, _ = decision
             if step == 0:
                 result = bpy.ops.mesh.primitive_plane_add(size=2, enter_editmode=False,
                                                          align="WORLD", location=(0, 0, 0))
@@ -368,6 +437,44 @@ def register_help(lesson):
     bpy.app.handlers.save_pre.append(disable)
 
 
+def verify_engine_guard(lesson):
+    global ENGINE
+    for invalid in (None, {}, {"status": "completed", "step_id": None, "event": "completed"},
+                    {"status": "active", "step_id": "edit", "event": "advanced",
+                     "instruction": GUIDE["steps"][1]["instruction"]}):
+        try:
+            validate_response(invalid, "empty", 0)
+        except ValueError:
+            continue
+        raise AssertionError("accepted stale response")
+    lesson.update("edit")
+    assert lesson.step == 0 and lesson.problem == "skipped"
+    lesson.update("empty")
+    original = ENGINE
+    try:
+        ENGINE = LOG_DIR / "missing.exe"
+        assert bpy.ops.dcc_buddy.help_step() == {"CANCELLED"}
+        assert lesson.problem == "engine" and not bpy.context.scene.objects
+    finally:
+        ENGINE = original
+    lesson.retry_at = 0
+    lesson.update("empty")
+    assert not lesson.problem and lesson.step == 0 and not lesson.assists
+    from unittest.mock import patch
+    for failure in (subprocess.CalledProcessError(1, "guidekit"),
+                    subprocess.TimeoutExpired("guidekit", 3)):
+        with patch.object(subprocess, "run", side_effect=failure):
+            lesson.update("plane")
+            assert lesson.problem == "engine" and not lesson.summary
+            assert bpy.ops.dcc_buddy.help_step() == {"CANCELLED"}
+        lesson.retry_at = 0
+        lesson.update("empty")
+        assert not lesson.assists and not bpy.context.scene.objects
+    lesson.errors = 0
+    lesson.voice.cooldown = 0
+    print("OK mismatched response, skipped step, unavailable engine and retry")
+
+
 def verify():
     assert bpy.app.background
     lesson = Lesson()
@@ -398,6 +505,7 @@ def verify():
     bpy.ops.object.delete()
     practice = Lesson()
     register_help(practice)
+    verify_engine_guard(practice)
     for i, state in enumerate(("plane", "edit", "raised", "object")):
         if i == 0 and "--verify-voice" in ARGS:
             test_voice(bpy.context, practice)

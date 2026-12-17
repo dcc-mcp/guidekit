@@ -16,3 +16,5 @@ Guide and step IDs and condition keys use 1–128 ASCII letters, digits, dots, h
 - Keep instructions inert plain text. Hosts must not interpret text or conditions as commands. Never execute an untrusted adapter. Only reviewed adapters can map allowlisted IDs to permitted actions.
 - Blender checks the exact ordered ID/condition pairs before use. Valid state changes invoke the CLI. Invalid geometry gets local recovery guidance. Speech captures a session and step token, checks the latest state and uses the same guarded operator as manual help. Never use the tutorial to authorize a sensitive action.
 - Windows speech is optional and isolated from the Rust crate. No always-on audio or cloud service. Test live recognition and undo separately before production deployment.
+
+Blender requires each intermediate state to be observed. A skipped mode pauses progress until the user returns to it. Every assisted operation requires a fresh CLI result matching the active step and geometry. A missing, timed-out, failed or inconsistent result suspends assistance and cancels pending speech. The next evaluation retries after two seconds without replaying input.

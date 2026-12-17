@@ -29,7 +29,6 @@ try {
     if ($result -and ($result.Text -replace "\s","") -ceq $phrase -and $result.Confidence -ge 0.8) {
         Write-Output "HELP"
     } else { Write-Output "REJECT" }
-    if ($Mode -ne "Listen") { Write-Output "confidence=$($result.Confidence)" }
 } finally {
     $engine.Dispose()
     if ($voice) { $voice.Dispose() }
