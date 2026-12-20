@@ -1,10 +1,12 @@
 # GuideKit
 
+[DCC-MCP Website](https://dcc-mcp.github.io/) · [DCC Buddy](https://github.com/dcc-mcp/dcc-mcp-desktop) · [DCC-CUA](https://github.com/dcc-mcp/dcc-cua)
+
 A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
 
 ## Quick start
 
-From a checkout with [VX](https://github.com/loonghao/vx) and a Rust toolchain, run in PowerShell
+From a checkout with [VX](https://github.com/vx-org/vx) and a Rust toolchain, run in PowerShell
 
 ```powershell
 vx cargo test --locked --target-dir target -- --nocapture
