@@ -2,6 +2,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+pub mod presentation;
+pub use presentation::render_presentation_json;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
