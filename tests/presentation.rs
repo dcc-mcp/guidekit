@@ -534,3 +534,132 @@ fn clips_extreme_finite_coordinates_and_interpolates_ghost_in_f64() {
     assert_eq!(items[1]["to"], json!({"x": 100.0, "y": 50.0}));
     assert_eq!(items[1]["ghost_pointer"], json!({"x": 0.0, "y": 50.0}));
 }
+
+#[test]
+fn clips_extreme_diagonal_inside_outside_and_reverse_segments_exactly() {
+    let req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.extreme_finite",
+            "step_id": "step.1",
+            "marks": [
+                {
+                    "kind": "arrow",
+                    "id": "arrow.diagonal",
+                    "from": { "target_id": "diagonal.start" },
+                    "to": { "target_id": "diagonal.end" }
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.diagonal",
+                    "from": { "target_id": "diagonal.start" },
+                    "to": { "target_id": "diagonal.end" },
+                    "duration_ms": 300,
+                    "progress": 0.5
+                },
+                {
+                    "kind": "arrow",
+                    "id": "arrow.inside",
+                    "from": { "target_id": "inside.start" },
+                    "to": { "target_id": "inside.end" }
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.inside",
+                    "from": { "target_id": "inside.start" },
+                    "to": { "target_id": "inside.end" },
+                    "duration_ms": 300,
+                    "progress": 1.0
+                },
+                {
+                    "kind": "arrow",
+                    "id": "arrow.outside",
+                    "from": { "target_id": "outside.start" },
+                    "to": { "target_id": "outside.end" }
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.outside",
+                    "from": { "target_id": "outside.start" },
+                    "to": { "target_id": "outside.end" },
+                    "duration_ms": 300,
+                    "progress": 1.0
+                },
+                {
+                    "kind": "arrow",
+                    "id": "arrow.reverse",
+                    "from": { "target_id": "reverse.start" },
+                    "to": { "target_id": "reverse.end" }
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.reverse",
+                    "from": { "target_id": "reverse.start" },
+                    "to": { "target_id": "reverse.end" },
+                    "duration_ms": 300,
+                    "progress": 0.0
+                },
+                {
+                    "kind": "arrow",
+                    "id": "arrow.f32_max_diagonal",
+                    "from": { "target_id": "max_diag.start" },
+                    "to": { "target_id": "max_diag.end" }
+                }
+            ]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "diagonal.start": { "x": -1e20, "y": -1e20, "width": 0.0, "height": 0.0 },
+            "diagonal.end": { "x": 1e20, "y": 1e20, "width": 0.0, "height": 0.0 },
+            "inside.start": { "x": -1e20, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "inside.end": { "x": 50.0, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "outside.start": { "x": -1e20, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "outside.end": { "x": -50.0, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "reverse.start": { "x": 50.0, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "reverse.end": { "x": -1e20, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "max_diag.start": { "x": -1e38, "y": -1e38, "width": 0.0, "height": 0.0 },
+            "max_diag.end": { "x": 1e38, "y": 1e38, "width": 0.0, "height": 0.0 }
+        },
+        "generation": 1
+    });
+
+    let out = render_cli(&req);
+    let items = out["items"].as_array().unwrap();
+    assert_eq!(items.len(), 7);
+
+    assert_eq!(items[0]["id"], "arrow.diagonal");
+    assert_eq!(items[0]["from"], json!({"x": 0.0, "y": 0.0}));
+    assert_eq!(items[0]["to"], json!({"x": 100.0, "y": 100.0}));
+
+    assert_eq!(items[1]["id"], "gesture.diagonal");
+    assert_eq!(items[1]["from"], json!({"x": 0.0, "y": 0.0}));
+    assert_eq!(items[1]["to"], json!({"x": 100.0, "y": 100.0}));
+    assert_eq!(items[1]["ghost_pointer"], json!({"x": 0.0, "y": 0.0}));
+
+    assert_eq!(items[2]["id"], "arrow.inside");
+    assert_eq!(items[2]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[2]["to"], json!({"x": 50.0, "y": 50.0}));
+
+    assert_eq!(items[3]["id"], "gesture.inside");
+    assert_eq!(items[3]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[3]["to"], json!({"x": 50.0, "y": 50.0}));
+    assert_eq!(items[3]["ghost_pointer"], json!({"x": 50.0, "y": 50.0}));
+
+    assert_eq!(items[4]["id"], "arrow.reverse");
+    assert_eq!(items[4]["from"], json!({"x": 50.0, "y": 50.0}));
+    assert_eq!(items[4]["to"], json!({"x": 0.0, "y": 50.0}));
+
+    assert_eq!(items[5]["id"], "gesture.reverse");
+    assert_eq!(items[5]["from"], json!({"x": 50.0, "y": 50.0}));
+    assert_eq!(items[5]["to"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[5]["ghost_pointer"], json!({"x": 50.0, "y": 50.0}));
+
+    assert_eq!(items[6]["id"], "arrow.f32_max_diagonal");
+    assert_eq!(items[6]["from"], json!({"x": 0.0, "y": 0.0}));
+    assert_eq!(items[6]["to"], json!({"x": 100.0, "y": 100.0}));
+}

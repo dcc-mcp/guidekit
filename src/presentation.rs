@@ -1,5 +1,6 @@
 use crate::key;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 pub const PRESENTATION_VERSION: u32 = 1;
@@ -97,74 +98,481 @@ impl Bounds {
     }
 
     fn clip_segment(&self, p0: Point, p1: Point) -> Option<(Point, Point)> {
-        #[derive(Clone, Copy)]
-        enum ClipEdge {
-            None,
-            Left,
-            Right,
-            Top,
-            Bottom,
+        if !p0.x.is_finite() || !p0.y.is_finite() || !p1.x.is_finite() || !p1.y.is_finite() {
+            return None;
+        }
+        let right_val = self.right();
+        let bottom_val = self.bottom();
+        if (p0.x < self.x && p1.x < self.x)
+            || (p0.x > right_val && p1.x > right_val)
+            || (p0.y < self.y && p1.y < self.y)
+            || (p0.y > bottom_val && p1.y > bottom_val)
+        {
+            return None;
+        }
+        if self.contains_point(p0) && self.contains_point(p1) {
+            return Some((p0, p1));
         }
 
-        let p0x = f64::from(p0.x);
-        let p0y = f64::from(p0.y);
-        let dx = f64::from(p1.x) - p0x;
-        let dy = f64::from(p1.y) - p0y;
-        let left = f64::from(self.x);
-        let top = f64::from(self.y);
-        let right = f64::from(self.right());
-        let bottom = f64::from(self.bottom());
-        let mut t0 = 0.0_f64;
-        let mut t1 = 1.0_f64;
-        let mut e0 = ClipEdge::None;
-        let mut e1 = ClipEdge::None;
+        const EDGE_LEFT: u8 = 1 << 0;
+        const EDGE_RIGHT: u8 = 1 << 1;
+        const EDGE_TOP: u8 = 1 << 2;
+        const EDGE_BOTTOM: u8 = 1 << 3;
+
+        let p0x = Dyadic::from_f32(p0.x);
+        let p0y = Dyadic::from_f32(p0.y);
+        let dx = Dyadic::from_f32(p1.x).sub(&p0x);
+        let dy = Dyadic::from_f32(p1.y).sub(&p0y);
+        let left = Dyadic::from_f32(self.x);
+        let top = Dyadic::from_f32(self.y);
+        let right = Dyadic::from_f32(right_val);
+        let bottom = Dyadic::from_f32(bottom_val);
+
+        let mut t0_num = Dyadic::zero();
+        let mut t0_den = Dyadic::one();
+        let mut t1_num = Dyadic::one();
+        let mut t1_den = Dyadic::one();
+        let mut e0 = 0_u8;
+        let mut e1 = 0_u8;
+
         let checks = [
-            (-dx, p0x - left, ClipEdge::Left),
-            (dx, right - p0x, ClipEdge::Right),
-            (-dy, p0y - top, ClipEdge::Top),
-            (dy, bottom - p0y, ClipEdge::Bottom),
+            (dx.negated(), p0x.sub(&left), EDGE_LEFT),
+            (dx.clone(), right.sub(&p0x), EDGE_RIGHT),
+            (dy.negated(), p0y.sub(&top), EDGE_TOP),
+            (dy.clone(), bottom.sub(&p0y), EDGE_BOTTOM),
         ];
         for (p, q, edge) in checks {
-            if p == 0.0 {
-                if q < 0.0 {
+            if p.is_zero() {
+                if q.is_neg() {
                     return None;
                 }
-            } else {
-                let r = q / p;
-                if p < 0.0 {
-                    if r > t1 {
-                        return None;
-                    }
-                    if r > t0 {
-                        t0 = r;
+            } else if p.is_neg() {
+                let r_num = q.negated();
+                let r_den = p.negated();
+                if r_num.mul(&t1_den).cmp_val(&t1_num.mul(&r_den)) == Ordering::Greater {
+                    return None;
+                }
+                match r_num.mul(&t0_den).cmp_val(&t0_num.mul(&r_den)) {
+                    Ordering::Greater => {
+                        t0_num = r_num;
+                        t0_den = r_den;
                         e0 = edge;
                     }
-                } else {
-                    if r < t0 {
-                        return None;
+                    Ordering::Equal => {
+                        e0 |= edge;
                     }
-                    if r < t1 {
-                        t1 = r;
+                    Ordering::Less => {}
+                }
+            } else {
+                let r_num = q;
+                let r_den = p;
+                if r_num.mul(&t0_den).cmp_val(&t0_num.mul(&r_den)) == Ordering::Less {
+                    return None;
+                }
+                match r_num.mul(&t1_den).cmp_val(&t1_num.mul(&r_den)) {
+                    Ordering::Less => {
+                        t1_num = r_num;
+                        t1_den = r_den;
                         e1 = edge;
                     }
+                    Ordering::Equal => {
+                        e1 |= edge;
+                    }
+                    Ordering::Greater => {}
                 }
             }
         }
-        let endpoint = |t: f64, edge: ClipEdge| {
-            let x = match edge {
-                ClipEdge::Left => self.x,
-                ClipEdge::Right => self.right(),
-                _ => (p0x + t * dx) as f32,
+
+        let endpoint = |num: &Dyadic, den: &Dyadic, edges: u8| {
+            if num.is_zero() {
+                return p0;
+            }
+            if num.cmp_val(den) == Ordering::Equal {
+                return p1;
+            }
+            let x = if edges & EDGE_LEFT != 0 {
+                self.x
+            } else if edges & EDGE_RIGHT != 0 {
+                right_val
+            } else {
+                Dyadic::div_to_f32(&p0x.mul(den).add(&dx.mul(num)), den)
             };
-            let y = match edge {
-                ClipEdge::Top => self.y,
-                ClipEdge::Bottom => self.bottom(),
-                _ => (p0y + t * dy) as f32,
+            let y = if edges & EDGE_TOP != 0 {
+                self.y
+            } else if edges & EDGE_BOTTOM != 0 {
+                bottom_val
+            } else {
+                Dyadic::div_to_f32(&p0y.mul(den).add(&dy.mul(num)), den)
             };
             self.clip_point(Point { x, y })
         };
-        Some((endpoint(t0, e0), endpoint(t1, e1)))
+        Some((
+            endpoint(&t0_num, &t0_den, e0),
+            endpoint(&t1_num, &t1_den, e1),
+        ))
     }
+}
+
+/// Exact signed dyadic floating-point number: `(-1)^neg * mag * 2^exp`,
+/// with little-endian `u64` limbs and no leading zero limbs.
+#[derive(Debug, Clone)]
+struct Dyadic {
+    neg: bool,
+    mag: Vec<u64>,
+    exp: i32,
+}
+
+impl Dyadic {
+    fn zero() -> Self {
+        Self {
+            neg: false,
+            mag: Vec::new(),
+            exp: 0,
+        }
+    }
+
+    fn one() -> Self {
+        Self {
+            neg: false,
+            mag: vec![1],
+            exp: 0,
+        }
+    }
+
+    fn from_f32(v: f32) -> Self {
+        debug_assert!(v.is_finite());
+        let bits = v.to_bits();
+        let neg = (bits >> 31) != 0;
+        let exp_bits = ((bits >> 23) & 0xff) as i32;
+        let frac = bits & 0x7f_ffff;
+        if exp_bits == 0 && frac == 0 {
+            return Self::zero();
+        }
+        let (mant, exp) = if exp_bits == 0 {
+            (u64::from(frac), -149)
+        } else {
+            (u64::from((1 << 23) | frac), exp_bits - 127 - 23)
+        };
+        Self {
+            neg,
+            mag: vec![mant],
+            exp,
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.mag.is_empty()
+    }
+
+    fn is_neg(&self) -> bool {
+        self.neg && !self.is_zero()
+    }
+
+    fn negated(&self) -> Self {
+        if self.is_zero() {
+            Self::zero()
+        } else {
+            Self {
+                neg: !self.neg,
+                mag: self.mag.clone(),
+                exp: self.exp,
+            }
+        }
+    }
+
+    fn normalize(mut self) -> Self {
+        while self.mag.last() == Some(&0) {
+            self.mag.pop();
+        }
+        if self.mag.is_empty() {
+            self.neg = false;
+            self.exp = 0;
+        }
+        self
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        if self.is_zero() {
+            return other.clone();
+        }
+        if other.is_zero() {
+            return self.clone();
+        }
+        let target_exp = self.exp.min(other.exp);
+        let a = mag_shl(&self.mag, (self.exp - target_exp) as usize);
+        let b = mag_shl(&other.mag, (other.exp - target_exp) as usize);
+        let (neg, mag) = if self.neg == other.neg {
+            (self.neg, mag_add(&a, &b))
+        } else {
+            match mag_cmp(&a, &b) {
+                Ordering::Equal => return Self::zero(),
+                Ordering::Greater => (self.neg, mag_sub(&a, &b)),
+                Ordering::Less => (other.neg, mag_sub(&b, &a)),
+            }
+        };
+        Self {
+            neg,
+            mag,
+            exp: target_exp,
+        }
+        .normalize()
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        self.add(&other.negated())
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        if self.is_zero() || other.is_zero() {
+            return Self::zero();
+        }
+        let mut out = vec![0_u64; self.mag.len() + other.mag.len()];
+        for (i, &a) in self.mag.iter().enumerate() {
+            let mut carry = 0_u128;
+            for (j, &b) in other.mag.iter().enumerate() {
+                let prod = u128::from(a) * u128::from(b) + u128::from(out[i + j]) + carry;
+                out[i + j] = prod as u64;
+                carry = prod >> 64;
+            }
+            if carry != 0 {
+                out[i + other.mag.len()] = carry as u64;
+            }
+        }
+        Self {
+            neg: self.neg != other.neg,
+            mag: out,
+            exp: self.exp + other.exp,
+        }
+        .normalize()
+    }
+
+    fn cmp_val(&self, other: &Self) -> Ordering {
+        match (self.is_neg(), other.is_neg()) {
+            (true, false) => return Ordering::Less,
+            (false, true) => return Ordering::Greater,
+            _ => {}
+        }
+        if self.is_zero() && other.is_zero() {
+            return Ordering::Equal;
+        }
+        if self.is_zero() {
+            return if other.is_neg() {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+        }
+        if other.is_zero() {
+            return if self.is_neg() {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        let target_exp = self.exp.min(other.exp);
+        let a = mag_shl(&self.mag, (self.exp - target_exp) as usize);
+        let b = mag_shl(&other.mag, (other.exp - target_exp) as usize);
+        let ord = mag_cmp(&a, &b);
+        if self.neg {
+            ord.reverse()
+        } else {
+            ord
+        }
+    }
+
+    fn to_f32(&self) -> f32 {
+        Self::div_to_f32(self, &Self::one())
+    }
+
+    /// Exact IEEE 754 round-to-nearest-even `f32` quotient `num / den`.
+    /// Caller guarantees `den` is non-zero.
+    fn div_to_f32(num: &Self, den: &Self) -> f32 {
+        debug_assert!(!den.is_zero());
+        if num.is_zero() {
+            return 0.0;
+        }
+        let neg = num.neg != den.neg;
+        let sign = if neg { 1_u32 << 31 } else { 0 };
+        let exp_diff = num.exp - den.exp;
+        let n_bits = mag_bit_len(&num.mag) as i32;
+        let d_bits = mag_bit_len(&den.mag) as i32;
+        let mut e = n_bits - d_bits + exp_diff;
+        let cmp = if n_bits >= d_bits {
+            mag_cmp(&num.mag, &mag_shl(&den.mag, (n_bits - d_bits) as usize))
+        } else {
+            mag_cmp(&mag_shl(&num.mag, (d_bits - n_bits) as usize), &den.mag)
+        };
+        if cmp == Ordering::Less {
+            e -= 1;
+        }
+        if e > 127 {
+            return if neg {
+                f32::NEG_INFINITY
+            } else {
+                f32::INFINITY
+            };
+        }
+        if e < -150 {
+            return if neg { -0.0 } else { 0.0 };
+        }
+        let mut lsb_exp = if e >= -126 { e - 23 } else { -149 };
+        let q_exp = lsb_exp - exp_diff;
+        let (a, b) = if q_exp <= 0 {
+            (mag_shl(&num.mag, (-q_exp) as usize), den.mag.clone())
+        } else {
+            (num.mag.clone(), mag_shl(&den.mag, q_exp as usize))
+        };
+        let (mut quot, rem) = mag_div_small(&a, &b);
+        let twice_rem = mag_shl(&rem, 1);
+        match mag_cmp(&twice_rem, &b) {
+            Ordering::Greater => quot += 1,
+            Ordering::Equal if quot & 1 == 1 => quot += 1,
+            _ => {}
+        }
+        if quot == 0 {
+            return if neg { -0.0 } else { 0.0 };
+        }
+        if lsb_exp == -149 && quot < (1 << 23) {
+            return f32::from_bits(sign | (quot as u32));
+        }
+        if lsb_exp == -149 && quot == (1 << 23) {
+            return f32::from_bits(sign | (1 << 23));
+        }
+        if quot == (1 << 24) {
+            quot >>= 1;
+            lsb_exp += 1;
+        }
+        let biased_exp = lsb_exp + 23 + 127;
+        if biased_exp >= 255 {
+            return if neg {
+                f32::NEG_INFINITY
+            } else {
+                f32::INFINITY
+            };
+        }
+        f32::from_bits(sign | ((biased_exp as u32) << 23) | ((quot as u32) & 0x7f_ffff))
+    }
+}
+
+fn mag_trim(mut v: Vec<u64>) -> Vec<u64> {
+    while v.last() == Some(&0) {
+        v.pop();
+    }
+    v
+}
+
+fn mag_bit_len(v: &[u64]) -> usize {
+    match v.last() {
+        Some(&top) if top != 0 => (v.len() - 1) * 64 + (64 - top.leading_zeros() as usize),
+        _ => 0,
+    }
+}
+
+fn mag_shl(v: &[u64], bits: usize) -> Vec<u64> {
+    if v.is_empty() || bits == 0 {
+        return v.to_vec();
+    }
+    let word_shift = bits / 64;
+    let bit_shift = bits % 64;
+    let mut out = vec![0_u64; word_shift + v.len() + usize::from(bit_shift != 0)];
+    if bit_shift == 0 {
+        out[word_shift..word_shift + v.len()].copy_from_slice(v);
+    } else {
+        let mut carry = 0_u64;
+        for (i, &w) in v.iter().enumerate() {
+            out[word_shift + i] = (w << bit_shift) | carry;
+            carry = w >> (64 - bit_shift);
+        }
+        out[word_shift + v.len()] = carry;
+    }
+    mag_trim(out)
+}
+
+fn mag_cmp(a: &[u64], b: &[u64]) -> Ordering {
+    match a.len().cmp(&b.len()) {
+        Ordering::Equal => {
+            for (x, y) in a.iter().rev().zip(b.iter().rev()) {
+                match x.cmp(y) {
+                    Ordering::Equal => continue,
+                    non_eq => return non_eq,
+                }
+            }
+            Ordering::Equal
+        }
+        non_eq => non_eq,
+    }
+}
+
+fn mag_add(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let n = a.len().max(b.len());
+    let mut out = Vec::with_capacity(n + 1);
+    let mut carry = 0_u128;
+    for i in 0..n {
+        let av = u128::from(a.get(i).copied().unwrap_or(0));
+        let bv = u128::from(b.get(i).copied().unwrap_or(0));
+        let sum = av + bv + carry;
+        out.push(sum as u64);
+        carry = sum >> 64;
+    }
+    if carry != 0 {
+        out.push(carry as u64);
+    }
+    mag_trim(out)
+}
+
+fn mag_sub(a: &[u64], b: &[u64]) -> Vec<u64> {
+    debug_assert!(mag_cmp(a, b) != Ordering::Less);
+    let mut out = Vec::with_capacity(a.len());
+    let mut borrow = 0_u128;
+    for (i, &av_u64) in a.iter().enumerate() {
+        let av = u128::from(av_u64);
+        let bv = u128::from(b.get(i).copied().unwrap_or(0)) + borrow;
+        if av >= bv {
+            out.push((av - bv) as u64);
+            borrow = 0;
+        } else {
+            out.push(((1_u128 << 64) + av - bv) as u64);
+            borrow = 1;
+        }
+    }
+    mag_trim(out)
+}
+
+/// Binary long division returning `(quotient, remainder)` where `a / b < 2^25`.
+fn mag_div_small(a: &[u64], b: &[u64]) -> (u64, Vec<u64>) {
+    let a_bits = mag_bit_len(a);
+    let b_bits = mag_bit_len(b);
+    if a_bits < b_bits {
+        return (0, a.to_vec());
+    }
+    let mut rem = a.to_vec();
+    let mut quot = 0_u64;
+    for shift in (0..=(a_bits - b_bits)).rev() {
+        let shifted = mag_shl(b, shift);
+        if mag_cmp(&rem, &shifted) != Ordering::Less {
+            rem = mag_sub(&rem, &shifted);
+            quot |= 1_u64 << shift;
+        }
+    }
+    (quot, rem)
+}
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    if t == 0.0 || a == b {
+        return a;
+    }
+    if t == 1.0 {
+        return b;
+    }
+    if !a.is_finite() || !b.is_finite() || !t.is_finite() {
+        return f32::NAN;
+    }
+    let td = Dyadic::from_f32(t);
+    let one_minus_t = Dyadic::one().sub(&td);
+    Dyadic::from_f32(a)
+        .mul(&one_minus_t)
+        .add(&Dyadic::from_f32(b).mul(&td))
+        .to_f32()
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -746,12 +1154,9 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 progress,
             } => match (from.resolve(&req.targets), to.resolve(&req.targets)) {
                 (Some((_, fp)), Some((_, tp))) => {
-                    let progress = f64::from(*progress);
                     let raw_ghost = Point {
-                        x: (f64::from(fp.x) + (f64::from(tp.x) - f64::from(fp.x)) * progress)
-                            as f32,
-                        y: (f64::from(fp.y) + (f64::from(tp.y) - f64::from(fp.y)) * progress)
-                            as f32,
+                        x: lerp_f32(fp.x, tp.x, *progress),
+                        y: lerp_f32(fp.y, tp.y, *progress),
                     };
                     if let Some((cfp, ctp)) = clip.clip_segment(fp, tp) {
                         let (animated, ghost_pointer) = if req.reduced_motion {
