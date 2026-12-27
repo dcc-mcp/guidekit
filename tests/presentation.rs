@@ -51,7 +51,8 @@ fn shared_fixture_renders_circle_note_and_gesture_inertly() {
 #[test]
 fn moving_resizing_missing_anchor_and_clipping() {
     let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
-    req["targets"]["control.extrude"] = json!({"x": 1240.0, "y": 300.0, "width": 100.0, "height": 50.0});
+    req["targets"]["control.extrude"] =
+        json!({"x": 1240.0, "y": 300.0, "width": 100.0, "height": 50.0});
     let out = render_cli(&req);
     let circle_bounds = &out["items"][0]["bounds"];
     // Unclipped circle bounds are preserved so hosts clip the full ellipse to frame.clip
@@ -59,7 +60,10 @@ fn moving_resizing_missing_anchor_and_clipping() {
     assert_eq!(circle_bounds["width"], 116.0);
 
     // Lost anchor hides dependent marks without failing and deduplicates target ids
-    req["targets"].as_object_mut().unwrap().remove("control.extrude");
+    req["targets"]
+        .as_object_mut()
+        .unwrap()
+        .remove("control.extrude");
     let hidden = render_cli(&req);
     assert_eq!(hidden["items"].as_array().unwrap().len(), 0);
     assert_eq!(hidden["hidden_anchors"], json!(["control.extrude"]));
@@ -239,7 +243,8 @@ fn cancel_clears_even_with_invalid_targets_and_freehand_splits_segments() {
     let mut cancel_req: Value = serde_json::from_str(FIXTURE).unwrap();
     cancel_req["cancel_reason"] = json!("stop");
     cancel_req["generation"] = json!(5);
-    cancel_req["targets"]["control.extrude"] = json!({"x": 0.0, "y": 0.0, "width": -10.0, "height": 50.0});
+    cancel_req["targets"]["control.extrude"] =
+        json!({"x": 0.0, "y": 0.0, "width": -10.0, "height": 50.0});
     let cleared = render_cli(&cancel_req);
     assert_eq!(cleared["status"], "cleared");
     assert_eq!(cleared["cancel_reason"], "stop");
@@ -278,8 +283,14 @@ fn cancel_clears_even_with_invalid_targets_and_freehand_splits_segments() {
     let fh_out = render_cli(&freehand_req);
     let segments = fh_out["items"][0]["segments"].as_array().unwrap();
     assert_eq!(segments.len(), 2);
-    assert_eq!(segments[0], json!([{"x": 10.0, "y": 50.0}, {"x": 100.0, "y": 50.0}]));
-    assert_eq!(segments[1], json!([{"x": 100.0, "y": 80.0}, {"x": 10.0, "y": 80.0}]));
+    assert_eq!(
+        segments[0],
+        json!([{"x": 10.0, "y": 50.0}, {"x": 100.0, "y": 50.0}])
+    );
+    assert_eq!(
+        segments[1],
+        json!([{"x": 100.0, "y": 80.0}, {"x": 10.0, "y": 80.0}])
+    );
 }
 
 #[test]

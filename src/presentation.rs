@@ -601,29 +601,28 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                     push_hidden(&anchor.target_id);
                 }
             }
-            Mark::Arrow { id, from, to } => match (
-                from.resolve(&req.targets),
-                to.resolve(&req.targets),
-            ) {
-                (Some((_, fp)), Some((_, tp))) => {
-                    if let Some((cfp, ctp)) = clip.clip_segment(fp, tp) {
-                        items.push(RenderedMark::Arrow {
-                            id: id.clone(),
-                            from: cfp,
-                            to: ctp,
-                            stroke_width: base_stroke,
-                        });
+            Mark::Arrow { id, from, to } => {
+                match (from.resolve(&req.targets), to.resolve(&req.targets)) {
+                    (Some((_, fp)), Some((_, tp))) => {
+                        if let Some((cfp, ctp)) = clip.clip_segment(fp, tp) {
+                            items.push(RenderedMark::Arrow {
+                                id: id.clone(),
+                                from: cfp,
+                                to: ctp,
+                                stroke_width: base_stroke,
+                            });
+                        }
+                    }
+                    (f, t) => {
+                        if f.is_none() {
+                            push_hidden(&from.target_id);
+                        }
+                        if t.is_none() {
+                            push_hidden(&to.target_id);
+                        }
                     }
                 }
-                (f, t) => {
-                    if f.is_none() {
-                        push_hidden(&from.target_id);
-                    }
-                    if t.is_none() {
-                        push_hidden(&to.target_id);
-                    }
-                }
-            },
+            }
             Mark::Underline {
                 id,
                 anchor,
@@ -728,10 +727,7 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 to,
                 duration_ms,
                 progress,
-            } => match (
-                from.resolve(&req.targets),
-                to.resolve(&req.targets),
-            ) {
+            } => match (from.resolve(&req.targets), to.resolve(&req.targets)) {
                 (Some((_, fp)), Some((_, tp))) => {
                     let raw_ghost = Point {
                         x: fp.x + (tp.x - fp.x) * *progress,
