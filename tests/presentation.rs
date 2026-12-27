@@ -483,3 +483,54 @@ fn clips_large_finite_segments_without_rounding_overshoot() {
     assert_eq!(items[3]["from"], json!({"x": 0.0, "y": 50.0}));
     assert_eq!(items[3]["to"], json!({"x": 100.0, "y": 50.0}));
 }
+
+#[test]
+fn clips_extreme_finite_coordinates_and_interpolates_ghost_in_f64() {
+    let req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.extreme_finite",
+            "step_id": "step.1",
+            "marks": [
+                {
+                    "kind": "arrow",
+                    "id": "arrow.extreme",
+                    "from": { "target_id": "t.left" },
+                    "to": { "target_id": "t.right" }
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.extreme_ghost",
+                    "from": { "target_id": "t.g_left" },
+                    "to": { "target_id": "t.g_right" },
+                    "duration_ms": 300,
+                    "progress": 0.5
+                }
+            ]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.left": { "x": -1e20, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "t.right": { "x": 1e20, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "t.g_left": { "x": -3e38, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "t.g_right": { "x": 3e38, "y": 50.0, "width": 0.0, "height": 0.0 }
+        },
+        "generation": 1
+    });
+
+    let out = render_cli(&req);
+    let items = out["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+
+    assert_eq!(items[0]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[0]["to"], json!({"x": 100.0, "y": 50.0}));
+
+    assert_eq!(items[1]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[1]["to"], json!({"x": 100.0, "y": 50.0}));
+    assert_eq!(items[1]["ghost_pointer"], json!({"x": 0.0, "y": 50.0}));
+}

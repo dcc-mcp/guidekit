@@ -97,6 +97,15 @@ impl Bounds {
     }
 
     fn clip_segment(&self, p0: Point, p1: Point) -> Option<(Point, Point)> {
+        #[derive(Clone, Copy)]
+        enum ClipEdge {
+            None,
+            Left,
+            Right,
+            Top,
+            Bottom,
+        }
+
         let p0x = f64::from(p0.x);
         let p0y = f64::from(p0.y);
         let dx = f64::from(p1.x) - p0x;
@@ -107,13 +116,15 @@ impl Bounds {
         let bottom = f64::from(self.bottom());
         let mut t0 = 0.0_f64;
         let mut t1 = 1.0_f64;
+        let mut e0 = ClipEdge::None;
+        let mut e1 = ClipEdge::None;
         let checks = [
-            (-dx, p0x - left),
-            (dx, right - p0x),
-            (-dy, p0y - top),
-            (dy, bottom - p0y),
+            (-dx, p0x - left, ClipEdge::Left),
+            (dx, right - p0x, ClipEdge::Right),
+            (-dy, p0y - top, ClipEdge::Top),
+            (dy, bottom - p0y, ClipEdge::Bottom),
         ];
-        for (p, q) in checks {
+        for (p, q, edge) in checks {
             if p == 0.0 {
                 if q < 0.0 {
                     return None;
@@ -126,6 +137,7 @@ impl Bounds {
                     }
                     if r > t0 {
                         t0 = r;
+                        e0 = edge;
                     }
                 } else {
                     if r < t0 {
@@ -133,20 +145,25 @@ impl Bounds {
                     }
                     if r < t1 {
                         t1 = r;
+                        e1 = edge;
                     }
                 }
             }
         }
-        Some((
-            self.clip_point(Point {
-                x: (p0x + t0 * dx) as f32,
-                y: (p0y + t0 * dy) as f32,
-            }),
-            self.clip_point(Point {
-                x: (p0x + t1 * dx) as f32,
-                y: (p0y + t1 * dy) as f32,
-            }),
-        ))
+        let endpoint = |t: f64, edge: ClipEdge| {
+            let x = match edge {
+                ClipEdge::Left => self.x,
+                ClipEdge::Right => self.right(),
+                _ => (p0x + t * dx) as f32,
+            };
+            let y = match edge {
+                ClipEdge::Top => self.y,
+                ClipEdge::Bottom => self.bottom(),
+                _ => (p0y + t * dy) as f32,
+            };
+            self.clip_point(Point { x, y })
+        };
+        Some((endpoint(t0, e0), endpoint(t1, e1)))
     }
 }
 
@@ -729,9 +746,12 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 progress,
             } => match (from.resolve(&req.targets), to.resolve(&req.targets)) {
                 (Some((_, fp)), Some((_, tp))) => {
+                    let progress = f64::from(*progress);
                     let raw_ghost = Point {
-                        x: fp.x + (tp.x - fp.x) * *progress,
-                        y: fp.y + (tp.y - fp.y) * *progress,
+                        x: (f64::from(fp.x) + (f64::from(tp.x) - f64::from(fp.x)) * progress)
+                            as f32,
+                        y: (f64::from(fp.y) + (f64::from(tp.y) - f64::from(fp.y)) * progress)
+                            as f32,
                     };
                     if let Some((cfp, ctp)) = clip.clip_segment(fp, tp) {
                         let (animated, ghost_pointer) = if req.reduced_motion {
