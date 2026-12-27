@@ -58,11 +58,11 @@ fn moving_resizing_missing_anchor_and_clipping() {
     assert_eq!(circle_bounds["x"], 1232.0);
     assert_eq!(circle_bounds["width"], 48.0);
 
-    // Lost anchor hides dependent marks without failing
+    // Lost anchor hides dependent marks without failing and deduplicates target ids
     req["targets"].as_object_mut().unwrap().remove("control.extrude");
     let hidden = render_cli(&req);
     assert_eq!(hidden["items"].as_array().unwrap().len(), 0);
-    assert_eq!(hidden["hidden_anchors"].as_array().unwrap().len(), 3);
+    assert_eq!(hidden["hidden_anchors"], json!(["control.extrude"]));
 }
 
 #[test]
@@ -78,13 +78,14 @@ fn cancellation_and_stale_frame_rejection() {
         assert_eq!(cleared["items"], json!([]));
     }
 
-    // Late frame with older generation cannot restore marks
-    req["cancel_reason"] = Value::Null;
+    // Late frame with older generation cannot restore marks and drops stale cancel_reason
+    req["cancel_reason"] = json!("stop");
     req["generation"] = json!(4);
     req["current_generation"] = json!(6);
     let stale = render_cli(&req);
     assert_eq!(stale["status"], "stale");
     assert_eq!(stale["generation"], 6);
+    assert!(stale["cancel_reason"].is_null());
     assert_eq!(stale["items"], json!([]));
 }
 
@@ -107,6 +108,129 @@ fn themes_reduced_motion_and_scaling() {
 
     req["surface"]["scale"] = json!(1.25);
     assert!(guidekit::render_presentation_json(&req.to_string()).is_err());
+}
+
+#[test]
+fn theme_tokens_match_pinned_artwork_lock_and_font_stack() {
+    let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
+    req["surface"]["theme"] = json!("light");
+    let light = render_cli(&req);
+    assert_eq!(light["tokens"]["stroke"], "#102544");
+    assert_eq!(light["tokens"]["accent"], "#1559BC");
+    assert_eq!(light["tokens"]["note_bg"], "#FFFEF8");
+    assert_eq!(light["tokens"]["note_fg"], "#102544");
+    assert_eq!(light["tokens"]["ghost_pointer"], "#00658D");
+    assert!(light["tokens"]["heading_font"]
+        .as_str()
+        .unwrap()
+        .starts_with("\"Buddy Ink\""));
+
+    req["surface"]["theme"] = json!("dark");
+    let dark = render_cli(&req);
+    assert_eq!(dark["tokens"]["stroke"], "#F1F7FC");
+    assert_eq!(dark["tokens"]["accent"], "#57D4F3");
+    assert_eq!(dark["tokens"]["note_bg"], "#142338");
+    assert_eq!(dark["tokens"]["note_fg"], "#F1F7FC");
+    assert_eq!(dark["tokens"]["ghost_pointer"], "#78E2FE");
+}
+
+#[test]
+fn clips_segments_drops_out_of_bounds_and_preserves_note_offsets() {
+    let req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.clip",
+            "step_id": "step.1",
+            "marks": [
+                {
+                    "kind": "arrow",
+                    "id": "arrow.outside",
+                    "from": { "target_id": "t.out_a" },
+                    "to": { "target_id": "t.out_b" }
+                },
+                {
+                    "kind": "arrow",
+                    "id": "arrow.partial",
+                    "from": { "target_id": "t.in" },
+                    "to": { "target_id": "t.right" }
+                },
+                {
+                    "kind": "underline",
+                    "id": "underline.outside",
+                    "anchor": { "target_id": "t.out_a" }
+                },
+                {
+                    "kind": "freehand",
+                    "id": "freehand.outside",
+                    "anchor": { "target_id": "t.out_a" },
+                    "points": [{ "x": 0.0, "y": 0.0 }, { "x": 10.0, "y": 10.0 }]
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.outside",
+                    "from": { "target_id": "t.out_a" },
+                    "to": { "target_id": "t.out_b" },
+                    "duration_ms": 300,
+                    "progress": 0.5
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.partial_out_ghost",
+                    "from": { "target_id": "t.in" },
+                    "to": { "target_id": "t.right" },
+                    "duration_ms": 300,
+                    "progress": 0.8
+                },
+                {
+                    "kind": "note",
+                    "id": "note.offset",
+                    "anchor": { "target_id": "t.in", "offset_x": 12.0, "offset_y": -8.0 },
+                    "body": "Offset preserved"
+                },
+                {
+                    "kind": "arrow",
+                    "id": "arrow.missing",
+                    "from": { "target_id": "missing.from" },
+                    "to": { "target_id": "missing.to" }
+                }
+            ]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.in": { "x": 40.0, "y": 40.0, "width": 20.0, "height": 20.0 },
+            "t.right": { "x": 140.0, "y": 40.0, "width": 20.0, "height": 20.0 },
+            "t.out_a": { "x": 200.0, "y": 200.0, "width": 10.0, "height": 10.0 },
+            "t.out_b": { "x": 260.0, "y": 200.0, "width": 10.0, "height": 10.0 }
+        },
+        "generation": 1
+    });
+
+    let out = render_cli(&req);
+    let items = out["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+
+    // Partial arrow clipped at x=100
+    assert_eq!(items[0]["id"], "arrow.partial");
+    assert_eq!(items[0]["from"], json!({"x": 50.0, "y": 50.0}));
+    assert_eq!(items[0]["to"], json!({"x": 100.0, "y": 50.0}));
+
+    // Partial gesture computes ghost at progress=0.8 -> x=130 (outside clip), so ghost_pointer is null
+    assert_eq!(items[1]["id"], "gesture.partial_out_ghost");
+    assert_eq!(items[1]["from"], json!({"x": 50.0, "y": 50.0}));
+    assert_eq!(items[1]["to"], json!({"x": 100.0, "y": 50.0}));
+    assert!(items[1]["ghost_pointer"].is_null());
+
+    // Note keeps offset_x/offset_y at default (0.5, 0.5) anchor
+    assert_eq!(items[2]["id"], "note.offset");
+    assert_eq!(items[2]["anchor"], json!({"x": 62.0, "y": 42.0}));
+
+    // Both missing anchors reported
+    assert_eq!(out["hidden_anchors"], json!(["missing.from", "missing.to"]));
 }
 
 #[test]

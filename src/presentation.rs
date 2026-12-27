@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const PRESENTATION_VERSION: u32 = 1;
 pub const HANDWRITING_FONT_STACK: &str =
-    "\"Segoe Print\", \"Kaiti SC\", \"Hiragino Sans\", system-ui, sans-serif";
+    "\"Buddy Ink\", \"Segoe Print\", \"Kaiti SC\", \"Hiragino Sans\", system-ui, sans-serif";
 pub const SYSTEM_FONT_STACK: &str =
     "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", sans-serif";
 
@@ -66,13 +66,6 @@ impl Bounds {
         self.y + self.height
     }
 
-    fn center(&self) -> Point {
-        Point {
-            x: self.x + self.width * 0.5,
-            y: self.y + self.height * 0.5,
-        }
-    }
-
     fn clip_rect(&self, rect: Bounds) -> Option<Bounds> {
         let left = self.x.max(rect.x);
         let top = self.y.max(rect.y);
@@ -95,6 +88,57 @@ impl Bounds {
             x: p.x.clamp(self.x, self.right()),
             y: p.y.clamp(self.y, self.bottom()),
         }
+    }
+
+    fn contains_point(&self, p: Point) -> bool {
+        p.x >= self.x && p.x <= self.right() && p.y >= self.y && p.y <= self.bottom()
+    }
+
+    fn clip_segment(&self, p0: Point, p1: Point) -> Option<(Point, Point)> {
+        let dx = p1.x - p0.x;
+        let dy = p1.y - p0.y;
+        let mut t0 = 0.0_f32;
+        let mut t1 = 1.0_f32;
+        let checks = [
+            (-dx, p0.x - self.x),
+            (dx, self.right() - p0.x),
+            (-dy, p0.y - self.y),
+            (dy, self.bottom() - p0.y),
+        ];
+        for (p, q) in checks {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return None;
+                }
+            } else {
+                let r = q / p;
+                if p < 0.0 {
+                    if r > t1 {
+                        return None;
+                    }
+                    if r > t0 {
+                        t0 = r;
+                    }
+                } else {
+                    if r < t0 {
+                        return None;
+                    }
+                    if r < t1 {
+                        t1 = r;
+                    }
+                }
+            }
+        }
+        Some((
+            Point {
+                x: p0.x + t0 * dx,
+                y: p0.y + t0 * dy,
+            },
+            Point {
+                x: p0.x + t1 * dx,
+                y: p0.y + t1 * dy,
+            },
+        ))
     }
 }
 
@@ -234,21 +278,21 @@ impl ThemeTokens {
         match theme {
             Theme::Light => Self {
                 theme,
-                stroke: "#1f2937",
-                accent: "#2563eb",
-                note_bg: "#fffef5",
-                note_fg: "#111827",
-                ghost_pointer: "#2563eb",
+                stroke: "#102544",
+                accent: "#1559BC",
+                note_bg: "#FFFEF8",
+                note_fg: "#102544",
+                ghost_pointer: "#00658D",
                 heading_font: HANDWRITING_FONT_STACK,
                 body_font: SYSTEM_FONT_STACK,
             },
             Theme::Dark => Self {
                 theme,
-                stroke: "#f3f4f6",
-                accent: "#60a5fa",
-                note_bg: "#1e293b",
-                note_fg: "#f8fafc",
-                ghost_pointer: "#93c5fd",
+                stroke: "#F1F7FC",
+                accent: "#57D4F3",
+                note_bg: "#142338",
+                note_fg: "#F1F7FC",
+                ghost_pointer: "#78E2FE",
                 heading_font: HANDWRITING_FONT_STACK,
                 body_font: SYSTEM_FONT_STACK,
             },
@@ -453,7 +497,7 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
 
     if let Some(current) = req.current_generation {
         if req.generation < current {
-            return Ok(empty_frame(FrameStatus::Stale, current, req.cancel_reason));
+            return Ok(empty_frame(FrameStatus::Stale, current, None));
         }
     }
 
@@ -467,6 +511,11 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
 
     let mut items = Vec::new();
     let mut hidden_anchors = Vec::new();
+    let mut push_hidden = |target_id: &str| {
+        if !hidden_anchors.iter().any(|existing| existing == target_id) {
+            hidden_anchors.push(target_id.to_string());
+        }
+    };
 
     for mark in &req.contract.marks {
         match mark {
@@ -490,7 +539,7 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                         });
                     }
                 } else {
-                    hidden_anchors.push(anchor.target_id.clone());
+                    push_hidden(&anchor.target_id);
                 }
             }
             Mark::Arrow { id, from, to } => match (
@@ -498,15 +547,23 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 to.resolve(&req.targets),
             ) {
                 (Some((_, fp)), Some((_, tp))) => {
-                    items.push(RenderedMark::Arrow {
-                        id: id.clone(),
-                        from: clip.clip_point(fp),
-                        to: clip.clip_point(tp),
-                        stroke_width: base_stroke,
-                    });
+                    if let Some((cfp, ctp)) = clip.clip_segment(fp, tp) {
+                        items.push(RenderedMark::Arrow {
+                            id: id.clone(),
+                            from: cfp,
+                            to: ctp,
+                            stroke_width: base_stroke,
+                        });
+                    }
                 }
-                (None, _) => hidden_anchors.push(from.target_id.clone()),
-                (_, None) => hidden_anchors.push(to.target_id.clone()),
+                (f, t) => {
+                    if f.is_none() {
+                        push_hidden(&from.target_id);
+                    }
+                    if t.is_none() {
+                        push_hidden(&to.target_id);
+                    }
+                }
             },
             Mark::Underline {
                 id,
@@ -515,14 +572,18 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
             } => {
                 if let Some((b, _)) = anchor.resolve(&req.targets) {
                     let y = b.bottom() + *offset_y;
-                    items.push(RenderedMark::Underline {
-                        id: id.clone(),
-                        from: clip.clip_point(Point { x: b.x, y }),
-                        to: clip.clip_point(Point { x: b.right(), y }),
-                        stroke_width: base_stroke,
-                    });
+                    if let Some((cfp, ctp)) =
+                        clip.clip_segment(Point { x: b.x, y }, Point { x: b.right(), y })
+                    {
+                        items.push(RenderedMark::Underline {
+                            id: id.clone(),
+                            from: cfp,
+                            to: ctp,
+                            stroke_width: base_stroke,
+                        });
+                    }
                 } else {
-                    hidden_anchors.push(anchor.target_id.clone());
+                    push_hidden(&anchor.target_id);
                 }
             }
             Mark::Note {
@@ -532,15 +593,10 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 body,
                 placement,
             } => {
-                if let Some((b, p)) = anchor.resolve(&req.targets) {
-                    let anchor_pt = if anchor.nx == 0.5 && anchor.ny == 0.5 {
-                        b.center()
-                    } else {
-                        p
-                    };
+                if let Some((_b, p)) = anchor.resolve(&req.targets) {
                     items.push(RenderedMark::Note {
                         id: id.clone(),
-                        anchor: clip.clip_point(anchor_pt),
+                        anchor: clip.clip_point(p),
                         placement: placement.unwrap_or(Placement::Right),
                         heading: heading.clone(),
                         heading_font: HANDWRITING_FONT_STACK,
@@ -548,27 +604,47 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                         body_font: SYSTEM_FONT_STACK,
                     });
                 } else {
-                    hidden_anchors.push(anchor.target_id.clone());
+                    push_hidden(&anchor.target_id);
                 }
             }
             Mark::Freehand { id, anchor, points } => {
                 if let Some((b, _)) = anchor.resolve(&req.targets) {
-                    let clipped: Vec<Point> = points
+                    let abs_points: Vec<Point> = points
                         .iter()
-                        .map(|p| {
-                            clip.clip_point(Point {
-                                x: b.x + p.x,
-                                y: b.y + p.y,
-                            })
+                        .map(|p| Point {
+                            x: b.x + p.x,
+                            y: b.y + p.y,
                         })
                         .collect();
-                    items.push(RenderedMark::Freehand {
-                        id: id.clone(),
-                        points: clipped,
-                        stroke_width: base_stroke,
-                    });
+                    let clipped: Vec<Point> = if abs_points.len() == 1 {
+                        if clip.contains_point(abs_points[0]) {
+                            vec![abs_points[0]]
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        let mut out: Vec<Point> = Vec::new();
+                        for pair in abs_points.windows(2) {
+                            if let Some((a, b)) = clip.clip_segment(pair[0], pair[1]) {
+                                if out.last().copied() != Some(a) {
+                                    out.push(a);
+                                }
+                                if out.last().copied() != Some(b) {
+                                    out.push(b);
+                                }
+                            }
+                        }
+                        out
+                    };
+                    if !clipped.is_empty() {
+                        items.push(RenderedMark::Freehand {
+                            id: id.clone(),
+                            points: clipped,
+                            stroke_width: base_stroke,
+                        });
+                    }
                 } else {
-                    hidden_anchors.push(anchor.target_id.clone());
+                    push_hidden(&anchor.target_id);
                 }
             }
             Mark::Gesture {
@@ -582,27 +658,36 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 to.resolve(&req.targets),
             ) {
                 (Some((_, fp)), Some((_, tp))) => {
-                    let cfp = clip.clip_point(fp);
-                    let ctp = clip.clip_point(tp);
-                    let (animated, ghost_pointer) = if req.reduced_motion {
-                        (false, None)
-                    } else {
-                        let gx = cfp.x + (ctp.x - cfp.x) * *progress;
-                        let gy = cfp.y + (ctp.y - cfp.y) * *progress;
-                        (true, Some(Point { x: gx, y: gy }))
+                    let raw_ghost = Point {
+                        x: fp.x + (tp.x - fp.x) * *progress,
+                        y: fp.y + (tp.y - fp.y) * *progress,
                     };
-                    items.push(RenderedMark::Gesture {
-                        id: id.clone(),
-                        from: cfp,
-                        to: ctp,
-                        duration_ms: *duration_ms,
-                        animated,
-                        ghost_pointer,
-                        stroke_width: base_stroke,
-                    });
+                    if let Some((cfp, ctp)) = clip.clip_segment(fp, tp) {
+                        let (animated, ghost_pointer) = if req.reduced_motion {
+                            (false, None)
+                        } else {
+                            let gp = clip.contains_point(raw_ghost).then_some(raw_ghost);
+                            (true, gp)
+                        };
+                        items.push(RenderedMark::Gesture {
+                            id: id.clone(),
+                            from: cfp,
+                            to: ctp,
+                            duration_ms: *duration_ms,
+                            animated,
+                            ghost_pointer,
+                            stroke_width: base_stroke,
+                        });
+                    }
                 }
-                (None, _) => hidden_anchors.push(from.target_id.clone()),
-                (_, None) => hidden_anchors.push(to.target_id.clone()),
+                (f, t) => {
+                    if f.is_none() {
+                        push_hidden(&from.target_id);
+                    }
+                    if t.is_none() {
+                        push_hidden(&to.target_id);
+                    }
+                }
             },
         }
     }
