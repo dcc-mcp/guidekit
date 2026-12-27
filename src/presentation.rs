@@ -56,6 +56,8 @@ impl Bounds {
             && self.height.is_finite()
             && self.width >= 0.0
             && self.height >= 0.0
+            && self.right().is_finite()
+            && self.bottom().is_finite()
     }
 
     fn right(&self) -> f32 {
@@ -331,7 +333,7 @@ pub enum RenderedMark {
     },
     Freehand {
         id: String,
-        points: Vec<Point>,
+        segments: Vec<Vec<Point>>,
         stroke_width: f32,
     },
     Gesture {
@@ -465,16 +467,6 @@ pub fn validate_contract(c: &PresentationContract) -> Result<(), String> {
 }
 
 pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
-    validate_contract(&req.contract)?;
-    if !key(&req.surface.id) || !req.surface.clip.is_valid() || !validate_scale(req.surface.scale) {
-        return Err("invalid surface id, clip bounds or scale (expected 1.0, 1.5 or 2.0)".into());
-    }
-    for (target_id, bounds) in &req.targets {
-        if !key(target_id) || !bounds.is_valid() {
-            return Err(format!("invalid target bounds: {target_id}"));
-        }
-    }
-
     let tokens = ThemeTokens::for_theme(req.surface.theme);
     let base_stroke = 2.0 * req.surface.scale;
     let clip = req.surface.clip;
@@ -509,6 +501,16 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
         ));
     }
 
+    validate_contract(&req.contract)?;
+    if !key(&req.surface.id) || !req.surface.clip.is_valid() || !validate_scale(req.surface.scale) {
+        return Err("invalid surface id, clip bounds or scale (expected 1.0, 1.5 or 2.0)".into());
+    }
+    for (target_id, bounds) in &req.targets {
+        if !key(target_id) || !bounds.is_valid() {
+            return Err(format!("invalid target bounds: {target_id}"));
+        }
+    }
+
     let mut items = Vec::new();
     let mut hidden_anchors = Vec::new();
     let mut push_hidden = |target_id: &str| {
@@ -531,10 +533,10 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                         width: b.width + *padding * 2.0,
                         height: b.height + *padding * 2.0,
                     };
-                    if let Some(clipped) = clip.clip_rect(expanded) {
+                    if clip.clip_rect(expanded).is_some() {
                         items.push(RenderedMark::Circle {
                             id: id.clone(),
-                            bounds: clipped,
+                            bounds: expanded,
                             stroke_width: base_stroke,
                         });
                     }
@@ -616,30 +618,43 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                             y: b.y + p.y,
                         })
                         .collect();
-                    let clipped: Vec<Point> = if abs_points.len() == 1 {
+                    let segments: Vec<Vec<Point>> = if abs_points.len() == 1 {
                         if clip.contains_point(abs_points[0]) {
-                            vec![abs_points[0]]
+                            vec![vec![abs_points[0]]]
                         } else {
                             Vec::new()
                         }
                     } else {
-                        let mut out: Vec<Point> = Vec::new();
+                        let mut segs: Vec<Vec<Point>> = Vec::new();
+                        let mut current: Vec<Point> = Vec::new();
                         for pair in abs_points.windows(2) {
                             if let Some((a, b)) = clip.clip_segment(pair[0], pair[1]) {
-                                if out.last().copied() != Some(a) {
-                                    out.push(a);
+                                if current.last().copied() == Some(a) {
+                                    if current.last().copied() != Some(b) {
+                                        current.push(b);
+                                    }
+                                } else {
+                                    if !current.is_empty() {
+                                        segs.push(std::mem::take(&mut current));
+                                    }
+                                    current.push(a);
+                                    if b != a {
+                                        current.push(b);
+                                    }
                                 }
-                                if out.last().copied() != Some(b) {
-                                    out.push(b);
-                                }
+                            } else if !current.is_empty() {
+                                segs.push(std::mem::take(&mut current));
                             }
                         }
-                        out
+                        if !current.is_empty() {
+                            segs.push(current);
+                        }
+                        segs
                     };
-                    if !clipped.is_empty() {
+                    if !segments.is_empty() {
                         items.push(RenderedMark::Freehand {
                             id: id.clone(),
-                            points: clipped,
+                            segments,
                             stroke_width: base_stroke,
                         });
                     }

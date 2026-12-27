@@ -54,9 +54,9 @@ fn moving_resizing_missing_anchor_and_clipping() {
     req["targets"]["control.extrude"] = json!({"x": 1240.0, "y": 300.0, "width": 100.0, "height": 50.0});
     let out = render_cli(&req);
     let circle_bounds = &out["items"][0]["bounds"];
-    // Clipped to surface width 1280.0
+    // Unclipped circle bounds are preserved so hosts clip the full ellipse to frame.clip
     assert_eq!(circle_bounds["x"], 1232.0);
-    assert_eq!(circle_bounds["width"], 48.0);
+    assert_eq!(circle_bounds["width"], 116.0);
 
     // Lost anchor hides dependent marks without failing and deduplicates target ids
     req["targets"].as_object_mut().unwrap().remove("control.extrude");
@@ -231,6 +231,55 @@ fn clips_segments_drops_out_of_bounds_and_preserves_note_offsets() {
 
     // Both missing anchors reported
     assert_eq!(out["hidden_anchors"], json!(["missing.from", "missing.to"]));
+}
+
+#[test]
+fn cancel_clears_even_with_invalid_targets_and_freehand_splits_segments() {
+    // Cancel must return a cleared frame even when target bounds are invalid
+    let mut cancel_req: Value = serde_json::from_str(FIXTURE).unwrap();
+    cancel_req["cancel_reason"] = json!("stop");
+    cancel_req["generation"] = json!(5);
+    cancel_req["targets"]["control.extrude"] = json!({"x": 0.0, "y": 0.0, "width": -10.0, "height": 50.0});
+    let cleared = render_cli(&cancel_req);
+    assert_eq!(cleared["status"], "cleared");
+    assert_eq!(cleared["cancel_reason"], "stop");
+    assert_eq!(cleared["generation"], 6);
+    assert_eq!(cleared["items"], json!([]));
+
+    // Freehand exiting and re-entering clip produces separate visible segments
+    let freehand_req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.freehand",
+            "step_id": "step.1",
+            "marks": [{
+                "kind": "freehand",
+                "id": "fh.reenter",
+                "anchor": { "target_id": "t.origin" },
+                "points": [
+                    { "x": 10.0, "y": 50.0 },
+                    { "x": 120.0, "y": 50.0 },
+                    { "x": 120.0, "y": 80.0 },
+                    { "x": 10.0, "y": 80.0 }
+                ]
+            }]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.origin": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 }
+        },
+        "generation": 1
+    });
+    let fh_out = render_cli(&freehand_req);
+    let segments = fh_out["items"][0]["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0], json!([{"x": 10.0, "y": 50.0}, {"x": 100.0, "y": 50.0}]));
+    assert_eq!(segments[1], json!([{"x": 100.0, "y": 80.0}, {"x": 10.0, "y": 80.0}]));
 }
 
 #[test]

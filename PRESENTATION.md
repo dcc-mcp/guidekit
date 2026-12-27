@@ -16,8 +16,8 @@ Use `guidekit::render_presentation_json(request: &str) -> Result<String, String>
 ## Host Guarantees
 
 - Hosts supply current `targets` bounds and authorized `surface.clip`. Moving or resizing a target updates rendered coordinates. Missing anchors are omitted and listed in `hidden_anchors`.
-- All rendered frames set `input_passthrough: true` and clip geometry to `surface.clip`.
-- Hosts supply a monotonic `generation`, optional `current_generation`, and optional `cancel_reason` (`stop`, `takeover`, `step_change`). Cancellation clears all marks and advances `generation`. Late frames with `generation < current_generation` return `status: "stale"` with empty `items` so they cannot restore obsolete marks.
+- All rendered frames set `input_passthrough: true`. Hosts must clip all actual drawn pixels—including `note` text/background, full stroke widths, arrowheads, and `circle` ellipses—to `frame.clip`.
+- Hosts supply a monotonic `generation`, optional `current_generation`, and optional `cancel_reason` (`stop`, `takeover`, `step_change`). Cancellation clears all marks and advances `generation` before full mark/target geometry validation (avoid wrapping past `u64::MAX`). Late frames with `generation < current_generation` return `status: "stale"` with empty `items` so they cannot restore obsolete marks.
 - Supported scale factors are `1.0` (100%), `1.5` (150%), and `2.0` (200%).
 - Themes are `light` and `dark`, aligned with pinned `artwork.lock` design tokens.
 - Speech and input execution remain outside the renderer.
