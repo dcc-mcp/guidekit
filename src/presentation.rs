@@ -97,15 +97,21 @@ impl Bounds {
     }
 
     fn clip_segment(&self, p0: Point, p1: Point) -> Option<(Point, Point)> {
-        let dx = p1.x - p0.x;
-        let dy = p1.y - p0.y;
-        let mut t0 = 0.0_f32;
-        let mut t1 = 1.0_f32;
+        let p0x = f64::from(p0.x);
+        let p0y = f64::from(p0.y);
+        let dx = f64::from(p1.x) - p0x;
+        let dy = f64::from(p1.y) - p0y;
+        let left = f64::from(self.x);
+        let top = f64::from(self.y);
+        let right = f64::from(self.right());
+        let bottom = f64::from(self.bottom());
+        let mut t0 = 0.0_f64;
+        let mut t1 = 1.0_f64;
         let checks = [
-            (-dx, p0.x - self.x),
-            (dx, self.right() - p0.x),
-            (-dy, p0.y - self.y),
-            (dy, self.bottom() - p0.y),
+            (-dx, p0x - left),
+            (dx, right - p0x),
+            (-dy, p0y - top),
+            (dy, bottom - p0y),
         ];
         for (p, q) in checks {
             if p == 0.0 {
@@ -132,14 +138,14 @@ impl Bounds {
             }
         }
         Some((
-            Point {
-                x: p0.x + t0 * dx,
-                y: p0.y + t0 * dy,
-            },
-            Point {
-                x: p0.x + t1 * dx,
-                y: p0.y + t1 * dy,
-            },
+            self.clip_point(Point {
+                x: (p0x + t0 * dx) as f32,
+                y: (p0y + t0 * dy) as f32,
+            }),
+            self.clip_point(Point {
+                x: (p0x + t1 * dx) as f32,
+                y: (p0y + t1 * dy) as f32,
+            }),
         ))
     }
 }

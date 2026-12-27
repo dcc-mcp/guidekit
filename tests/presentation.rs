@@ -403,3 +403,72 @@ fn reserves_u64_max_generation_from_ordinary_rendering() {
     assert_eq!(stale["generation"], u64::MAX);
     assert_eq!(stale["items"], json!([]));
 }
+
+#[test]
+fn clips_large_finite_segments_without_rounding_overshoot() {
+    let req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.clip_precision",
+            "step_id": "step.1",
+            "marks": [
+                {
+                    "kind": "arrow",
+                    "id": "arrow.wide",
+                    "from": { "target_id": "t.left" },
+                    "to": { "target_id": "t.right" }
+                },
+                {
+                    "kind": "underline",
+                    "id": "underline.wide",
+                    "anchor": { "target_id": "t.span" }
+                },
+                {
+                    "kind": "freehand",
+                    "id": "freehand.wide",
+                    "anchor": { "target_id": "t.origin" },
+                    "points": [
+                        { "x": -1e9, "y": 50.0 },
+                        { "x": 1e9, "y": 50.0 }
+                    ]
+                },
+                {
+                    "kind": "gesture",
+                    "id": "gesture.wide",
+                    "from": { "target_id": "t.left" },
+                    "to": { "target_id": "t.right" },
+                    "duration_ms": 300,
+                    "progress": 0.5
+                }
+            ]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.origin": { "x": 0.0, "y": 0.0, "width": 10.0, "height": 10.0 },
+            "t.left": { "x": -1e9, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "t.right": { "x": 1e9, "y": 50.0, "width": 0.0, "height": 0.0 },
+            "t.span": { "x": -1e9, "y": 0.0, "width": 2e9, "height": 50.0 }
+        },
+        "generation": 1
+    });
+
+    let out = render_cli(&req);
+    let items = out["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+
+    assert_eq!(items[0]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[0]["to"], json!({"x": 100.0, "y": 50.0}));
+    assert_eq!(items[1]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[1]["to"], json!({"x": 100.0, "y": 50.0}));
+    assert_eq!(
+        items[2]["segments"],
+        json!([[{"x": 0.0, "y": 50.0}, {"x": 100.0, "y": 50.0}]])
+    );
+    assert_eq!(items[3]["from"], json!({"x": 0.0, "y": 50.0}));
+    assert_eq!(items[3]["to"], json!({"x": 100.0, "y": 50.0}));
+}
