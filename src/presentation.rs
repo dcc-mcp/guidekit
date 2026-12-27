@@ -372,6 +372,50 @@ pub struct RenderFrame {
     pub hidden_anchors: Vec<String>,
 }
 
+fn is_finite_point(p: Point) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+fn rendered_mark_is_finite(mark: &RenderedMark) -> bool {
+    match mark {
+        RenderedMark::Circle {
+            bounds,
+            stroke_width,
+            ..
+        } => bounds.is_valid() && stroke_width.is_finite(),
+        RenderedMark::Arrow {
+            from,
+            to,
+            stroke_width,
+            ..
+        }
+        | RenderedMark::Underline {
+            from,
+            to,
+            stroke_width,
+            ..
+        } => is_finite_point(*from) && is_finite_point(*to) && stroke_width.is_finite(),
+        RenderedMark::Note { anchor, .. } => is_finite_point(*anchor),
+        RenderedMark::Freehand {
+            segments,
+            stroke_width,
+            ..
+        } => stroke_width.is_finite() && segments.iter().flatten().all(|p| is_finite_point(*p)),
+        RenderedMark::Gesture {
+            from,
+            to,
+            ghost_pointer,
+            stroke_width,
+            ..
+        } => {
+            is_finite_point(*from)
+                && is_finite_point(*to)
+                && ghost_pointer.is_none_or(is_finite_point)
+                && stroke_width.is_finite()
+        }
+    }
+}
+
 fn validate_scale(scale: f32) -> bool {
     (scale - 1.0).abs() < f32::EPSILON
         || (scale - 1.5).abs() < f32::EPSILON
@@ -501,6 +545,10 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
         ));
     }
 
+    if req.generation == u64::MAX {
+        return Err("generation exhausted: u64::MAX is reserved for cancellation cleanup".into());
+    }
+
     validate_contract(&req.contract)?;
     if !key(&req.surface.id) || !req.surface.clip.is_valid() || !validate_scale(req.surface.scale) {
         return Err("invalid surface id, clip bounds or scale (expected 1.0, 1.5 or 2.0)".into());
@@ -533,6 +581,9 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                         width: b.width + *padding * 2.0,
                         height: b.height + *padding * 2.0,
                     };
+                    if !expanded.is_valid() {
+                        return Err(format!("non-finite circle bounds: {id}"));
+                    }
                     if clip.clip_rect(expanded).is_some() {
                         items.push(RenderedMark::Circle {
                             id: id.clone(),
@@ -596,6 +647,9 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 placement,
             } => {
                 if let Some((_b, p)) = anchor.resolve(&req.targets) {
+                    if !is_finite_point(p) {
+                        return Err(format!("non-finite note anchor: {id}"));
+                    }
                     items.push(RenderedMark::Note {
                         id: id.clone(),
                         anchor: clip.clip_point(p),
@@ -705,6 +759,10 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                 }
             },
         }
+    }
+
+    if !items.iter().all(rendered_mark_is_finite) {
+        return Err("rendered frame contains non-finite coordinates".into());
     }
 
     Ok(RenderFrame {

@@ -292,3 +292,114 @@ fn rejects_unknown_fields_and_invalid_version() {
     req["contract"]["marks"][0]["exec"] = json!("forbidden");
     assert!(guidekit::render_presentation_json(&req.to_string()).is_err());
 }
+
+#[test]
+fn rejects_overflowing_bounds_and_non_finite_rendered_coordinates() {
+    let overflow_surface = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.overflow",
+            "step_id": "step.1",
+            "marks": [{
+                "kind": "note",
+                "id": "note.1",
+                "anchor": { "target_id": "t.1" },
+                "body": "hi"
+            }]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 3e38, "y": 0.0, "width": 3e38, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.1": { "x": 3e38, "y": 0.0, "width": 3e38, "height": 100.0 }
+        },
+        "generation": 1
+    });
+    assert!(guidekit::render_presentation_json(&overflow_surface.to_string()).is_err());
+
+    // Valid target bounds whose expanded circle width overflows f32 must be rejected
+    let overflow_circle = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.overflow",
+            "step_id": "step.2",
+            "marks": [{
+                "kind": "circle",
+                "id": "circle.1",
+                "anchor": { "target_id": "t.wide" },
+                "padding": 2e38
+            }]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.wide": { "x": -1e38, "y": 0.0, "width": 2e38, "height": 10.0 }
+        },
+        "generation": 1
+    });
+    assert!(guidekit::render_presentation_json(&overflow_circle.to_string()).is_err());
+
+    // Valid target bounds whose note anchor offset overflows f32 must be rejected
+    let overflow_note_offset = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.overflow",
+            "step_id": "step.3",
+            "marks": [{
+                "kind": "note",
+                "id": "note.1",
+                "anchor": { "target_id": "t.1", "offset_x": 3e38 },
+                "body": "hi"
+            }]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": { "x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0 },
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {
+            "t.1": { "x": 3e38, "y": 0.0, "width": 10.0, "height": 10.0 }
+        },
+        "generation": 1
+    });
+    assert!(guidekit::render_presentation_json(&overflow_note_offset.to_string()).is_err());
+}
+
+#[test]
+fn reserves_u64_max_generation_from_ordinary_rendering() {
+    let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
+
+    // Cancellation at u64::MAX must still succeed and return a cleared frame
+    req["generation"] = json!(u64::MAX);
+    req["cancel_reason"] = json!("stop");
+    let cleared = render_cli(&req);
+    assert_eq!(cleared["status"], "cleared");
+    assert_eq!(cleared["cancel_reason"], "stop");
+    assert_eq!(cleared["generation"], u64::MAX);
+    assert_eq!(cleared["items"], json!([]));
+
+    // Subsequent ordinary render at u64::MAX cannot restore cleared marks
+    req["cancel_reason"] = Value::Null;
+    req["current_generation"] = json!(u64::MAX);
+    assert!(guidekit::render_presentation_json(&req.to_string()).is_err());
+
+    // Ordinary render without current_generation at u64::MAX is also rejected
+    req["current_generation"] = Value::Null;
+    assert!(guidekit::render_presentation_json(&req.to_string()).is_err());
+
+    // Late frame strictly below u64::MAX is still classified as stale
+    req["generation"] = json!(u64::MAX - 1);
+    req["current_generation"] = json!(u64::MAX);
+    let stale = render_cli(&req);
+    assert_eq!(stale["status"], "stale");
+    assert_eq!(stale["generation"], u64::MAX);
+    assert_eq!(stale["items"], json!([]));
+}
