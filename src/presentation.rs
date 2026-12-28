@@ -608,45 +608,30 @@ impl Anchor {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum StrokeCap {
     Butt,
+    #[default]
     Round,
     Square,
 }
 
-impl Default for StrokeCap {
-    fn default() -> Self {
-        Self::Round
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum StrokeJoin {
     Bevel,
     Miter,
+    #[default]
     Round,
 }
 
-impl Default for StrokeJoin {
-    fn default() -> Self {
-        Self::Round
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TextFont {
     Handwriting,
+    #[default]
     System,
-}
-
-impl Default for TextFont {
-    fn default() -> Self {
-        Self::System
-    }
 }
 
 impl TextFont {
@@ -1022,10 +1007,10 @@ fn rendered_mark_is_finite(mark: &RenderedMark) -> bool {
 
 fn clip_polyline(points: &[Point], clip: Bounds) -> Vec<Vec<Point>> {
     if points.len() == 1 {
-        return clip
-            .contains_point(points[0])
-            .then(|| vec![vec![points[0]]])
-            .unwrap_or_default();
+        if clip.contains_point(points[0]) {
+            return vec![vec![points[0]]];
+        }
+        return Vec::new();
     }
 
     let mut segments: Vec<Vec<Point>> = Vec::new();

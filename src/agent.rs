@@ -8,18 +8,13 @@ use std::collections::HashMap;
 
 pub const AGENT_MARK_PROTOCOL: &str = "guidekit.agent-mark.v1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CoordinateSpace {
+    #[default]
     Surface,
     #[serde(rename = "normalized_1000")]
     Normalized1000,
-}
-
-impl Default for CoordinateSpace {
-    fn default() -> Self {
-        Self::Surface
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
