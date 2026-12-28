@@ -1,0 +1,24 @@
+{"seq":1,"op":"open","protocol":"guidekit.canvas.v1","screen":"0","width":1280,"height":720,"theme":"light"}
+{"seq":2,"op":"stroke","id":"demo","pen":"marker","width":22,"color":"#FFCF00","points":[{"x":80,"y":95},{"x":320,"y":85}]}
+{"seq":3,"op":"label","id":"a","text":"ABC","position":{"x":50,"y":20},"font_size":26,"font":"handwriting","color":"#163A61","background":"auto"}
+{"seq":4,"op":"pointer","id":"b","position":{"x":220,"y":230},"size":48,"angle":30,"color":"#147EEC"}
+{"seq":5,"op":"rotate","id":"b","angle":90}
+{"seq":6,"op":"tool","pen":"brush","width":14,"color":"#3477AB"}
+{"seq":7,"op":"begin","id":"live","points":[{"x":70,"y":310}]}
+{"seq":8,"op":"append","points":[{"x":122,"y":280},{"x":172,"y":345},{"x":290,"y":325}]}
+{"seq":9,"op":"end"}
+{"seq":10,"op":"erase","width":30,"points":[{"x":147,"y":285},{"x":147,"y":345}]}
+{"seq":11,"op":"lasso","points":[{"x":42,"y":248},{"x":332,"y":252},{"x":338,"y":380},{"x":49,"y":385}]}
+{"seq":12,"op":"move","dx":35,"dy":40}
+{"seq":13,"op":"scale","factor":1.15}
+{"seq":14,"op":"copy"}
+{"seq":15,"op":"paste","dx":390,"dy":5}
+{"seq":16,"op":"cut"}
+{"seq":17,"op":"open","protocol":"guidekit.canvas.v1","screen":"1","width":1280,"height":720,"theme":"dark"}
+{"seq":18,"op":"paste","dx":0,"dy":22}
+{"seq":19,"op":"shape","id":"hull","shape":"rect","from":{"x":82,"y":113},"to":{"x":405,"y":214},"color":"#E29424","width":6,"pen":"pencil"}
+{"seq":20,"op":"label","id":"subtitle","text":"DCC Buddy  Windows","position":{"x":62,"y":43},"font_size":24,"color":"#FFFFFE","background":"auto"}
+{"seq":21,"op":"deselect"}
+{"seq":22,"op":"clear"}
+{"seq":23,"op":"switch","screen":"0"}
+{"seq":24,"op":"deselect"}

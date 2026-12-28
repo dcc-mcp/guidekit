@@ -1,0 +1,20 @@
+{
+  "clip": {"x": 58, "y": 382, "width": 573, "height": 710},
+  "controls": "left",
+  "items": [
+    {"kind":"line", "text":"DCC-MCP", "size":66, "at":[115,468], "color":"#085CCD"},
+    {"kind":"pen","color":"#147EEC","width":4.8,"points":[[102,552],[158,546],[257,541],[342,541],[422,545],[460,551]]},
+    {"kind":"pen","color":"#147EEC","width":2.6,"points":[[129,560],[237,550],[308,549],[347,551]]},
+    {"kind":"pen","color":"#F49C17","width":4.8,"points":[[92,485],[79,472],[73,465]]},
+    {"kind":"pen","color":"#F49C17","width":4.1,"points":[[107,464],[102,448],[102,440]]},
+    {"kind":"line","text":"让 AI 通过 MCP","size":51,"latin_size":43,"at":[112,604],"color":"#163A61"},
+    {"kind":"line","text":"操作多款创作软件","size":51,"at":[112,672],"color":"#163A61"},
+    {"kind":"line","text":"Maya · Blender · Houdini","size":29,"at":[114,759],"color":"#096C7C"},
+    {"kind":"pen","color":"#07846C","width":5.6,"points":[[111,876],[123,892],[127,893],[143,870],[156,856]]},
+    {"kind":"line","text":"用 Skills 复用流程","size":40,"latin_size":33,"at":[182,857],"color":"#163A61"},
+    {"kind":"pen","color":"#07846C","width":5.6,"points":[[111,950],[121,964],[126,966],[144,940],[155,929]]},
+    {"kind":"line","text":"按权限调用工具","size":40,"at":[182,930],"color":"#163A61"},
+    {"kind":"pen","color":"#147EEC","width":4.3,"points":[[485,1013],[527,1018],[563,1010],[598,986],[619,951]]},
+    {"kind":"pen","color":"#147EEC","width":4.3,"points":[[592,960],[619,948],[622,980]]}
+  ]
+}

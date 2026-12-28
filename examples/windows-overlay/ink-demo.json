@@ -1,0 +1,22 @@
+{
+  "protocol":"guidekit.agent-mark.v1",
+  "guide_id":"windows.ink",
+  "step_id":"observe",
+  "operation":"show",
+  "generation":1,
+  "surface":{"id":"monitor","clip":{"x":24,"y":24,"width":804,"height":414},"scale":1,"theme":"light"},
+  "targets":{"caption":{"x":667,"y":142,"width":0,"height":0}},
+  "marks":[
+    {"kind":"text","id":"message","position":{"x":104,"y":122},"text":"Screen text from the agent","font_size":20,"color":"#102544"},
+    {"kind":"brush","id":"yellow","points":[{"x":104,"y":176},{"x":280,"y":176}],"width":20,"color":"#FFCF00","opacity":0.8,"cap":"butt"},
+    {"kind":"brush","id":"cyan","width":4,"color":"#08ADEB","points":[
+      {"x":372,"y":178},{"x":387,"y":164},{"x":404,"y":158},{"x":418,"y":159},{"x":438,"y":170},
+      {"x":454,"y":182},{"x":468,"y":190},{"x":481,"y":188},{"x":493,"y":176}]},
+    {"kind":"note","id":"pill","anchor":{"target_id":"caption"},"body":"Save here","placement":"bottom"},
+    {"kind":"text","id":"hand","position":{"x":105,"y":247},"font":"handwriting","font_size":30,"text":"handwritten note","color":"#1467CF"},
+    {"kind":"brush","id":"flourish","width":3.3,"color":"#08ADEB","points":[
+      {"x":105,"y":309},{"x":166,"y":302},{"x":253,"y":298},{"x":340,"y":300},{"x":355,"y":303},
+      {"x":302,"y":306},{"x":224,"y":313},{"x":212,"y":317},{"x":276,"y":316},{"x":365,"y":314}]},
+    {"kind":"text","id":"cn","position":{"x":452,"y":255},"font":"handwriting","font_size":37,"text":"在屏幕上写字","color":"#1467CF"}
+  ]
+}

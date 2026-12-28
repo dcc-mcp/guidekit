@@ -2,8 +2,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+pub mod agent;
 pub mod presentation;
+pub mod stream;
+pub use agent::{
+    agent_capabilities_json, render_agent_mark_json, CoordinateSpace, AGENT_MARK_PROTOCOL,
+};
 pub use presentation::render_presentation_json;
+pub use stream::{InkStream, INK_PROTOCOL};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

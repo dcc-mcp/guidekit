@@ -1,0 +1,20 @@
+{
+  "guide": {
+    "id": "desktop.download",
+    "version": 1,
+    "steps": [
+      {"id":"site", "condition":"organization.open", "instruction":"点右上角的 GitHub"},
+      {"id":"organization", "condition":"desktop.open", "instruction":"点插画下方的标志"},
+      {"id":"release", "condition":"release.open", "instruction":"点带 Latest 的版本"},
+      {"id":"assets", "condition":"installer.visible", "instruction":"向下滚到 Assets"},
+      {"id":"choose", "condition":"user.decides", "instruction":"选 Windows 安装包"}
+    ]
+  },
+  "notes": {
+    "site":         {"side":"right", "dark":true, "line":"进入 DCC-MCP 组织页", "hint":"桌面版叫 DCC Buddy"},
+    "organization": {"side":"left", "line":"DCC BUDDY", "hint":"打开桌面版仓库"},
+    "release":      {"side":"right", "line":"DCC Buddy v0.1.18", "hint":"在右侧 Releases 下方"},
+    "assets":       {"side":"left", "line":"找到发布文件列表", "hint":"等列表加载完成"},
+    "choose":       {"side":"left", "line":"x64-setup.exe", "hint":"点文件名才会下载", "extra":"下一行 .sig 是签名"}
+  }
+}

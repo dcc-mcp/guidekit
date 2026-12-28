@@ -24,3 +24,5 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Run tests
         run: cargo test --locked
+      - name: Run Linux canvas host tests
+        run: python3 -m unittest discover -s tests/linux -v

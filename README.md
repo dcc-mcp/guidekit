@@ -4,6 +4,26 @@
 
 A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
 
+## Choose a rendering contract
+
+Run `guidekit capabilities` and inspect `entrypoints`. The top-level `generation` section applies only to `mark`. For ordinary generations below the reserved maximum, the same numbers have different meanings.
+
+| Entry point | Counter | Show at current 5 with 5 | Cancellation at current 5 with 4 |
+| --- | --- | --- | --- |
+| [Legacy render](PRESENTATION.md) | Inclusive generation floor | Render | Stale, keep 5 |
+| [Agent Mark](AGENT_MARKING.md) | Last applied generation | Stale | Clear, reserve 6 |
+| [Stream](STREAM.md) | One sequence per connection | Duplicate event rejected | Older clear rejected |
+
+Supply the active session's current generation on each frame. Do not treat a stream sequence as a frame generation. For both frame contracts ordinary generation `u64::MAX` is invalid. A valid clear can saturate at that value.
+
+For CUA, Agent Buddy and other agent adapters, see [Agent Mark SDK](AGENT_MARKING.md). It provides the `guidekit mark` JSON protocol for target notes, handwritten screen text, brush strokes and inert overlay frames.
+
+Reference findings for Windows and macOS overlay implementations are recorded in [Marking research](MARKING_RESEARCH.md).
+
+The [local Windows overlay](examples/windows-overlay/README.md) runs the CLI and presents its output in a native, click-through window. Try the progressive brush example, replay a custom request, or inspect timing and cleanup locally. The example is independent of any agent installation.
+
+For real-time input, see [Native ink stream](STREAM.md). It covers ordered pen events, grouped handwriting, progressive typed replies and selection scaling.
+
 ## Quick start
 
 From a checkout with [VX](https://github.com/vx-org/vx) and a Rust toolchain, run in PowerShell

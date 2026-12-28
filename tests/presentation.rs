@@ -94,6 +94,26 @@ fn cancellation_and_stale_frame_rejection() {
 }
 
 #[test]
+fn legacy_render_generation_is_an_inclusive_floor() {
+    let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
+    req["current_generation"] = json!(6);
+    for (generation, expected) in [(5, "stale"), (6, "rendered"), (7, "rendered")] {
+        req["generation"] = json!(generation);
+        let frame = render_cli(&req);
+        assert_eq!(frame["status"], expected);
+        assert_eq!(
+            frame["items"].as_array().unwrap().is_empty(),
+            generation < 6
+        );
+    }
+    req["generation"] = json!(6);
+    req["cancel_reason"] = json!("stop");
+    let cancel = render_cli(&req);
+    assert_eq!(cancel["status"], "cleared");
+    assert_eq!(cancel["generation"], 7);
+}
+
+#[test]
 fn themes_reduced_motion_and_scaling() {
     let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
     req["reduced_motion"] = json!(true);
@@ -291,6 +311,77 @@ fn cancel_clears_even_with_invalid_targets_and_freehand_splits_segments() {
         segments[1],
         json!([{"x": 100.0, "y": 80.0}, {"x": 10.0, "y": 80.0}])
     );
+}
+
+#[test]
+fn screen_polyline_renders_without_targets_and_clips_to_surface() {
+    let req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.screen_drawing",
+            "step_id": "step.1",
+            "marks": [{
+                "kind": "polyline",
+                "id": "stroke.1",
+                "points": [
+                    {"x": -20.0, "y": 50.0},
+                    {"x": 40.0, "y": 50.0},
+                    {"x": 120.0, "y": 50.0}
+                ]
+            }]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": {"x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0},
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {},
+        "generation": 1
+    });
+
+    let out = render_cli(&req);
+    assert_eq!(out["input_passthrough"], true);
+    assert_eq!(out["hidden_anchors"], json!([]));
+    assert_eq!(
+        out["items"][0],
+        json!({
+            "kind": "polyline",
+            "id": "stroke.1",
+            "segments": [[
+                {"x": 0.0, "y": 50.0},
+                {"x": 40.0, "y": 50.0},
+                {"x": 100.0, "y": 50.0}
+            ]],
+            "stroke_width": 2.0
+        })
+    );
+}
+
+#[test]
+fn screen_polyline_rejects_empty_and_overlong_strokes() {
+    let mut req = json!({
+        "contract": {
+            "version": 1,
+            "guide_id": "guide.screen_drawing",
+            "step_id": "step.1",
+            "marks": [{"kind": "polyline", "id": "stroke.1", "points": []}]
+        },
+        "surface": {
+            "id": "surface.main",
+            "clip": {"x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0},
+            "scale": 1.0,
+            "theme": "light"
+        },
+        "targets": {},
+        "generation": 1
+    });
+    assert!(guidekit::render_presentation_json(&req.to_string()).is_err());
+
+    req["contract"]["marks"][0]["points"] = json!((0..257)
+        .map(|x| json!({"x": x as f32, "y": 0.0}))
+        .collect::<Vec<_>>());
+    assert!(guidekit::render_presentation_json(&req.to_string()).is_err());
 }
 
 #[test]
