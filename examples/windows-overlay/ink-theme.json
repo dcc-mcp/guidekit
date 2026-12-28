@@ -1,0 +1,10 @@
+{
+  "latin": ["Segoe Print", "Ink Free"],
+  "chinese": ["华文楷体", "楷体", "Microsoft YaHei UI"],
+  "light": {"ink":"#163A61","accent":"#085CCD","pen":"#147EEC","hint":"#096C7C","paper":"#FFF9E8"},
+  "dark": {"ink":"#EDF6FF","accent":"#68E6FD","pen":"#FFCE54","hint":"#ACCEE5","paper":"#112844"},
+  "pen_width":3.6,
+  "lift_ms":32,
+  "rate":120,
+  "brush_variation":0.11
+}

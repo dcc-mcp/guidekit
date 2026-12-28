@@ -93,7 +93,7 @@ impl Bounds {
         }
     }
 
-    fn contains_point(&self, p: Point) -> bool {
+    pub(crate) fn contains_point(&self, p: Point) -> bool {
         p.x >= self.x && p.x <= self.right() && p.y >= self.y && p.y <= self.bottom()
     }
 
@@ -593,6 +593,10 @@ fn default_half() -> f32 {
     0.5
 }
 
+fn default_opacity() -> f32 {
+    1.0
+}
+
 impl Anchor {
     fn resolve(&self, targets: &HashMap<String, Bounds>) -> Option<(Bounds, Point)> {
         let b = *targets.get(&self.target_id)?;
@@ -601,6 +605,56 @@ impl Anchor {
             y: b.y + b.height * self.ny + self.offset_y,
         };
         Some((b, p))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeCap {
+    Butt,
+    Round,
+    Square,
+}
+
+impl Default for StrokeCap {
+    fn default() -> Self {
+        Self::Round
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrokeJoin {
+    Bevel,
+    Miter,
+    Round,
+}
+
+impl Default for StrokeJoin {
+    fn default() -> Self {
+        Self::Round
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFont {
+    Handwriting,
+    System,
+}
+
+impl Default for TextFont {
+    fn default() -> Self {
+        Self::System
+    }
+}
+
+impl TextFont {
+    fn family(self) -> &'static str {
+        match self {
+            Self::Handwriting => HANDWRITING_FONT_STACK,
+            Self::System => SYSTEM_FONT_STACK,
+        }
     }
 }
 
@@ -638,6 +692,38 @@ pub enum Mark {
         anchor: Anchor,
         points: Vec<Point>,
     },
+    /// A screen-space drawing polyline. Points are in `surface.clip` coordinates
+    /// and are clipped before they reach a host overlay.
+    Polyline { id: String, points: Vec<Point> },
+    /// A screen-space brush stroke with optional visual style.
+    Brush {
+        id: String,
+        points: Vec<Point>,
+        #[serde(default)]
+        width: Option<f32>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default = "default_opacity")]
+        opacity: f32,
+        #[serde(default)]
+        cap: StrokeCap,
+        #[serde(default)]
+        join: StrokeJoin,
+    },
+    /// Text placed at a screen-space point. `handwriting` is useful for short notes.
+    Text {
+        id: String,
+        position: Point,
+        text: String,
+        #[serde(default)]
+        font: TextFont,
+        #[serde(default)]
+        font_size: Option<f32>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        max_width: Option<f32>,
+    },
     Gesture {
         id: String,
         from: Anchor,
@@ -656,6 +742,9 @@ impl Mark {
             | Mark::Underline { id, .. }
             | Mark::Note { id, .. }
             | Mark::Freehand { id, .. }
+            | Mark::Polyline { id, .. }
+            | Mark::Brush { id, .. }
+            | Mark::Text { id, .. }
             | Mark::Gesture { id, .. } => id,
         }
     }
@@ -677,6 +766,14 @@ pub struct Surface {
     pub clip: Bounds,
     pub scale: f32,
     pub theme: Theme,
+    /// Logical surface coordinates are mapped to native pixels by the host
+    /// with this display scale. Existing requests default to 1.0.
+    #[serde(default = "default_device_pixel_ratio")]
+    pub device_pixel_ratio: f32,
+}
+
+fn default_device_pixel_ratio() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -767,6 +864,30 @@ pub enum RenderedMark {
         segments: Vec<Vec<Point>>,
         stroke_width: f32,
     },
+    Polyline {
+        id: String,
+        segments: Vec<Vec<Point>>,
+        stroke_width: f32,
+    },
+    Brush {
+        id: String,
+        segments: Vec<Vec<Point>>,
+        stroke_width: f32,
+        stroke_color: String,
+        opacity: f32,
+        cap: StrokeCap,
+        join: StrokeJoin,
+    },
+    Text {
+        id: String,
+        position: Point,
+        text: String,
+        font: TextFont,
+        font_family: &'static str,
+        font_size: f32,
+        color: String,
+        max_width: Option<f32>,
+    },
     Gesture {
         id: String,
         from: Point,
@@ -795,6 +916,8 @@ pub struct RenderFrame {
     pub surface_id: String,
     pub clip: Bounds,
     pub scale: f32,
+    #[serde(skip_serializing_if = "is_one")]
+    pub device_pixel_ratio: f32,
     pub input_passthrough: bool,
     pub generation: u64,
     pub cancel_reason: Option<CancelReason>,
@@ -803,8 +926,32 @@ pub struct RenderFrame {
     pub hidden_anchors: Vec<String>,
 }
 
+fn is_one(value: &f32) -> bool {
+    (*value - 1.0).abs() < f32::EPSILON
+}
+
 fn is_finite_point(p: Point) -> bool {
     p.x.is_finite() && p.y.is_finite()
+}
+
+fn valid_color(value: &str) -> bool {
+    matches!(
+        value,
+        "stroke" | "accent" | "note_bg" | "note_fg" | "ghost_pointer"
+    ) || ((value.len() == 7 || value.len() == 9)
+        && value.starts_with('#')
+        && value[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn resolve_color(value: Option<&str>, tokens: &ThemeTokens) -> String {
+    match value {
+        Some("stroke") | None => tokens.stroke.to_string(),
+        Some("accent") => tokens.accent.to_string(),
+        Some("note_bg") => tokens.note_bg.to_string(),
+        Some("note_fg") => tokens.note_fg.to_string(),
+        Some("ghost_pointer") => tokens.ghost_pointer.to_string(),
+        Some(value) => value.to_string(),
+    }
 }
 
 fn rendered_mark_is_finite(mark: &RenderedMark) -> bool {
@@ -832,6 +979,32 @@ fn rendered_mark_is_finite(mark: &RenderedMark) -> bool {
             stroke_width,
             ..
         } => stroke_width.is_finite() && segments.iter().flatten().all(|p| is_finite_point(*p)),
+        RenderedMark::Polyline {
+            segments,
+            stroke_width,
+            ..
+        } => stroke_width.is_finite() && segments.iter().flatten().all(|p| is_finite_point(*p)),
+        RenderedMark::Brush {
+            segments,
+            stroke_width,
+            opacity,
+            ..
+        } => {
+            stroke_width.is_finite()
+                && opacity.is_finite()
+                && (0.0..=1.0).contains(opacity)
+                && segments.iter().flatten().all(|p| is_finite_point(*p))
+        }
+        RenderedMark::Text {
+            position,
+            font_size,
+            max_width,
+            ..
+        } => {
+            is_finite_point(*position)
+                && font_size.is_finite()
+                && max_width.is_none_or(|width| width.is_finite())
+        }
         RenderedMark::Gesture {
             from,
             to,
@@ -845,6 +1018,41 @@ fn rendered_mark_is_finite(mark: &RenderedMark) -> bool {
                 && stroke_width.is_finite()
         }
     }
+}
+
+fn clip_polyline(points: &[Point], clip: Bounds) -> Vec<Vec<Point>> {
+    if points.len() == 1 {
+        return clip
+            .contains_point(points[0])
+            .then(|| vec![vec![points[0]]])
+            .unwrap_or_default();
+    }
+
+    let mut segments: Vec<Vec<Point>> = Vec::new();
+    let mut current: Vec<Point> = Vec::new();
+    for pair in points.windows(2) {
+        if let Some((a, b)) = clip.clip_segment(pair[0], pair[1]) {
+            if current.last().copied() == Some(a) {
+                if current.last().copied() != Some(b) {
+                    current.push(b);
+                }
+            } else {
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+                current.push(a);
+                if b != a {
+                    current.push(b);
+                }
+            }
+        } else if !current.is_empty() {
+            segments.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
 }
 
 fn validate_scale(scale: f32) -> bool {
@@ -923,6 +1131,74 @@ pub fn validate_contract(c: &PresentationContract) -> Result<(), String> {
                     return Err(format!("non-finite freehand point: {}", mark.id()));
                 }
             }
+            Mark::Polyline { points, .. } => {
+                if points.is_empty() || points.len() > 256 {
+                    return Err(format!("invalid polyline points: {}", mark.id()));
+                }
+                if !points.iter().all(|p| is_finite_point(*p)) {
+                    return Err(format!("non-finite polyline point: {}", mark.id()));
+                }
+            }
+            Mark::Brush {
+                points,
+                width,
+                color,
+                opacity,
+                ..
+            } => {
+                if points.is_empty() || points.len() > 256 {
+                    return Err(format!("invalid brush points: {}", mark.id()));
+                }
+                if !points.iter().all(|p| is_finite_point(*p)) {
+                    return Err(format!("non-finite brush point: {}", mark.id()));
+                }
+                if let Some(width) = width {
+                    if !width.is_finite() || !(0.0..=256.0).contains(width) || *width == 0.0 {
+                        return Err(format!("invalid brush width: {}", mark.id()));
+                    }
+                }
+                if let Some(color) = color {
+                    if !valid_color(color) {
+                        return Err(format!("invalid brush color: {}", mark.id()));
+                    }
+                }
+                if !opacity.is_finite() || !(0.0..=1.0).contains(opacity) {
+                    return Err(format!("invalid brush opacity: {}", mark.id()));
+                }
+            }
+            Mark::Text {
+                position,
+                text,
+                font_size,
+                color,
+                max_width,
+                ..
+            } => {
+                if !is_finite_point(*position) || text.trim().is_empty() || text.len() > 4096 {
+                    return Err(format!("invalid screen text: {}", mark.id()));
+                }
+                if let Some(font_size) = font_size {
+                    if !font_size.is_finite()
+                        || !(1.0..=256.0).contains(font_size)
+                        || *font_size == 0.0
+                    {
+                        return Err(format!("invalid text font size: {}", mark.id()));
+                    }
+                }
+                if let Some(color) = color {
+                    if !valid_color(color) {
+                        return Err(format!("invalid text color: {}", mark.id()));
+                    }
+                }
+                if let Some(max_width) = max_width {
+                    if !max_width.is_finite()
+                        || !(1.0..=4096.0).contains(max_width)
+                        || *max_width == 0.0
+                    {
+                        return Err(format!("invalid text max_width: {}", mark.id()));
+                    }
+                }
+            }
             Mark::Gesture {
                 from,
                 to,
@@ -941,7 +1217,80 @@ pub fn validate_contract(c: &PresentationContract) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn validate_surface(surface: &Surface) -> Result<(), String> {
+    if !key(&surface.id)
+        || !surface.clip.is_valid()
+        || !validate_scale(surface.scale)
+        || !surface.device_pixel_ratio.is_finite()
+        || !(0.25..=8.0).contains(&surface.device_pixel_ratio)
+    {
+        return Err(
+            "invalid surface id, clip bounds, scale or device_pixel_ratio (expected scale 1.0, 1.5 or 2.0 and device_pixel_ratio 0.25..=8.0)".into(),
+        );
+    }
+    Ok(())
+}
+
+/// The old presentation API treats current_generation as an inclusive floor.
+/// The agent API treats it as the last applied revision, including a clear.
+#[derive(Clone, Copy)]
+pub(crate) enum GenerationPolicy {
+    PresentationV1,
+    AgentMarkV1,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FrameAction {
+    Render,
+    Stale(u64),
+    Clear(u64, CancelReason),
+}
+
+impl GenerationPolicy {
+    pub(crate) fn decide(
+        self,
+        generation: u64,
+        current: Option<u64>,
+        cancel: Option<CancelReason>,
+    ) -> Result<FrameAction, String> {
+        if let Some(reason) = cancel {
+            if let Some(last) = current {
+                if matches!(self, Self::PresentationV1) && generation < last {
+                    return Ok(FrameAction::Stale(last));
+                }
+            }
+            let next = generation
+                .max(current.unwrap_or(generation))
+                .saturating_add(1);
+            return Ok(FrameAction::Clear(next, reason));
+        }
+        if generation == u64::MAX {
+            return Err(
+                "generation exhausted: u64::MAX is reserved for cancellation cleanup".into(),
+            );
+        }
+        if let Some(last) = current {
+            if generation < last || (generation == last && matches!(self, Self::AgentMarkV1)) {
+                return Ok(FrameAction::Stale(last));
+            }
+        }
+        Ok(FrameAction::Render)
+    }
+}
+
 pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
+    let action = GenerationPolicy::PresentationV1.decide(
+        req.generation,
+        req.current_generation,
+        req.cancel_reason,
+    )?;
+    render_decided(req, action)
+}
+
+pub(crate) fn render_decided(
+    req: &RenderRequest,
+    action: FrameAction,
+) -> Result<RenderFrame, String> {
     let tokens = ThemeTokens::for_theme(req.surface.theme);
     let base_stroke = 2.0 * req.surface.scale;
     let clip = req.surface.clip;
@@ -954,6 +1303,7 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
         surface_id: req.surface.id.clone(),
         clip,
         scale: req.surface.scale,
+        device_pixel_ratio: req.surface.device_pixel_ratio,
         input_passthrough: true,
         generation,
         cancel_reason,
@@ -962,28 +1312,16 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
         hidden_anchors: Vec::new(),
     };
 
-    if let Some(current) = req.current_generation {
-        if req.generation < current {
-            return Ok(empty_frame(FrameStatus::Stale, current, None));
+    match action {
+        FrameAction::Stale(last) => return Ok(empty_frame(FrameStatus::Stale, last, None)),
+        FrameAction::Clear(next, reason) => {
+            return Ok(empty_frame(FrameStatus::Cleared, next, Some(reason)))
         }
-    }
-
-    if let Some(reason) = req.cancel_reason {
-        return Ok(empty_frame(
-            FrameStatus::Cleared,
-            req.generation.saturating_add(1),
-            Some(reason),
-        ));
-    }
-
-    if req.generation == u64::MAX {
-        return Err("generation exhausted: u64::MAX is reserved for cancellation cleanup".into());
+        FrameAction::Render => {}
     }
 
     validate_contract(&req.contract)?;
-    if !key(&req.surface.id) || !req.surface.clip.is_valid() || !validate_scale(req.surface.scale) {
-        return Err("invalid surface id, clip bounds or scale (expected 1.0, 1.5 or 2.0)".into());
-    }
+    validate_surface(&req.surface)?;
     for (target_id, bounds) in &req.targets {
         if !key(target_id) || !bounds.is_valid() {
             return Err(format!("invalid target bounds: {target_id}"));
@@ -1102,39 +1440,7 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                             y: b.y + p.y,
                         })
                         .collect();
-                    let segments: Vec<Vec<Point>> = if abs_points.len() == 1 {
-                        if clip.contains_point(abs_points[0]) {
-                            vec![vec![abs_points[0]]]
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        let mut segs: Vec<Vec<Point>> = Vec::new();
-                        let mut current: Vec<Point> = Vec::new();
-                        for pair in abs_points.windows(2) {
-                            if let Some((a, b)) = clip.clip_segment(pair[0], pair[1]) {
-                                if current.last().copied() == Some(a) {
-                                    if current.last().copied() != Some(b) {
-                                        current.push(b);
-                                    }
-                                } else {
-                                    if !current.is_empty() {
-                                        segs.push(std::mem::take(&mut current));
-                                    }
-                                    current.push(a);
-                                    if b != a {
-                                        current.push(b);
-                                    }
-                                }
-                            } else if !current.is_empty() {
-                                segs.push(std::mem::take(&mut current));
-                            }
-                        }
-                        if !current.is_empty() {
-                            segs.push(current);
-                        }
-                        segs
-                    };
+                    let segments = clip_polyline(&abs_points, clip);
                     if !segments.is_empty() {
                         items.push(RenderedMark::Freehand {
                             id: id.clone(),
@@ -1144,6 +1450,60 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
                     }
                 } else {
                     push_hidden(&anchor.target_id);
+                }
+            }
+            Mark::Polyline { id, points } => {
+                let segments = clip_polyline(points, clip);
+                if !segments.is_empty() {
+                    items.push(RenderedMark::Polyline {
+                        id: id.clone(),
+                        segments,
+                        stroke_width: base_stroke,
+                    });
+                }
+            }
+            Mark::Brush {
+                id,
+                points,
+                width,
+                color,
+                opacity,
+                cap,
+                join,
+            } => {
+                let segments = clip_polyline(points, clip);
+                if !segments.is_empty() {
+                    items.push(RenderedMark::Brush {
+                        id: id.clone(),
+                        segments,
+                        stroke_width: width.unwrap_or(base_stroke),
+                        stroke_color: resolve_color(color.as_deref(), &tokens),
+                        opacity: *opacity,
+                        cap: *cap,
+                        join: *join,
+                    });
+                }
+            }
+            Mark::Text {
+                id,
+                position,
+                text,
+                font,
+                font_size,
+                color,
+                max_width,
+            } => {
+                if clip.contains_point(*position) {
+                    items.push(RenderedMark::Text {
+                        id: id.clone(),
+                        position: *position,
+                        text: text.clone(),
+                        font: *font,
+                        font_family: font.family(),
+                        font_size: font_size.unwrap_or(16.0 * req.surface.scale),
+                        color: resolve_color(color.as_deref(), &tokens),
+                        max_width: *max_width,
+                    });
                 }
             }
             Mark::Gesture {
@@ -1200,6 +1560,7 @@ pub fn render_frame(req: &RenderRequest) -> Result<RenderFrame, String> {
         surface_id: req.surface.id.clone(),
         clip,
         scale: req.surface.scale,
+        device_pixel_ratio: req.surface.device_pixel_ratio,
         input_passthrough: true,
         generation: req.generation,
         cancel_reason: None,

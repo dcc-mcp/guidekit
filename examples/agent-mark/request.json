@@ -1,0 +1,45 @@
+{
+  "protocol": "guidekit.agent-mark.v1",
+  "operation": "show",
+  "guide_id": "agent.mark.example",
+  "step_id": "step.annotate",
+  "surface": {
+    "id": "display.primary",
+    "clip": {"x": 0, "y": 0, "width": 1280, "height": 720},
+    "scale": 1.0,
+    "theme": "light"
+  },
+  "targets": {
+    "submit": {"x": 940, "y": 84, "width": 120, "height": 44}
+  },
+  "marks": [
+    {
+      "kind": "note",
+      "id": "submit-note",
+      "anchor": {"target_id": "submit"},
+      "heading": "Submit",
+      "body": "Use this button after checking the form."
+    },
+    {
+      "kind": "brush",
+      "id": "screen-stroke",
+      "points": [{"x": 840, "y": 180}, {"x": 900, "y": 220}, {"x": 980, "y": 180}],
+      "width": 5,
+      "color": "accent",
+      "opacity": 0.85,
+      "cap": "round",
+      "join": "round"
+    },
+    {
+      "kind": "text",
+      "id": "screen-text",
+      "position": {"x": 720, "y": 300},
+      "text": "Check this area",
+      "font": "handwriting",
+      "font_size": 24,
+      "color": "stroke",
+      "max_width": 280
+    }
+  ],
+  "generation": 1
+}
