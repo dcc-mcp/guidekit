@@ -24,5 +24,12 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Run tests
         run: cargo test --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test Chrome guide against the SDK
+        run: |
+          cargo build --locked --bin guidekit
+          node --test examples/chrome-onboarding/guide.test.mjs
       - name: Run Linux canvas host tests
         run: python3 -m unittest discover -s tests/linux -v
