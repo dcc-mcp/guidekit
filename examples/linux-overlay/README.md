@@ -17,7 +17,7 @@ python3 -B examples/linux-overlay/canvas_host.py --dry-run \
 ```
 
 The fixture exercises two screen keys, a switch back to the first screen,
-strokes, labels, pointers, masks and Unicode text. The tests also cover strict
+strokes, ASCII labels and pointers with empty mask arrays. The tests also cover strict
 UTF-8 input, duplicate JSON keys, unpaired surrogates, non-finite numbers,
 screen-map validation, X11 INT16 origins, CARD16 dimensions and retained-frame
 state. Protocol output is written as UTF-8 bytes independently of the process

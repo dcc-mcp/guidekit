@@ -356,7 +356,7 @@ class CanvasHostTests(unittest.TestCase):
     def test_background_parsing_rejects_huge_json_without_traceback(self):
         result = subprocess.run(
             [sys.executable, str(HOST_PATH), "--dry-run"],
-            input='{"seq":1,"op":"open","screen":"0","width":640,"height":360,"theme":"light","huge":' + ("9" * 4500) + "}\n",
+            input='{"seq":1,"op":"open","screen":"0","width":640,"height":360,"theme":"light","huge":' + ("9" * 4500) + ".0e999}\n",
             text=True,
             capture_output=True,
             check=False,
@@ -377,20 +377,15 @@ class CanvasHostTests(unittest.TestCase):
     def test_screen_map_rejects_non_utf8_huge_and_truncated_root_coordinates(self):
         with self.assertRaises(host.FrameError):
             host.load_screen_map(str(FIXTURE.with_name("missing-screen-map.json")))
-        bad_encoding = FIXTURE.with_name("screen-map-nonutf8.json")
-        bad_encoding.write_bytes(b'{"0":"\x80"}')
-        try:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_encoding = pathlib.Path(tmp) / "screen-map-nonutf8.json"
+            bad_encoding.write_bytes(b'{"0":"\x80"}')
             with self.assertRaisesRegex(host.FrameError, "expected UTF-8"):
                 host.load_screen_map(str(bad_encoding))
-        finally:
-            bad_encoding.unlink()
-        temp = FIXTURE.with_name("screen-map-huge.json")
-        temp.write_text('{"0":{"x":4294967297,"y":0}}', encoding="utf-8")
-        try:
+            temp = pathlib.Path(tmp) / "screen-map-huge.json"
+            temp.write_text('{"0":{"x":4294967297,"y":0}}', encoding="utf-8")
             with self.assertRaises(host.FrameError):
                 host.load_screen_map(str(temp))
-        finally:
-            temp.unlink()
         self.assertEqual(host.load_screen_map(None), None)
 
     def test_host_surface_and_screen_budgets_reject_zero_and_huge_inputs(self):
@@ -574,6 +569,58 @@ class CanvasHostTests(unittest.TestCase):
                 self.assertNotIn(b"Traceback", run.stderr)
                 self.assertEqual([json.loads(row) for row in run.stdout.splitlines()],
                                  [json.loads(row) for row in lines[:accepted]])
+
+    def test_whitespace_op_is_rejected(self):
+        frame = json.loads(FIXTURE.read_text(encoding="utf-8").splitlines()[0])
+        frame["op"] = "   "
+        with self.assertRaisesRegex(host.FrameError, "op must be a nonblank string"):
+            host.validate_frame(frame)
+
+    def test_dimension_tokens_are_checked_before_float_rounding(self):
+        first = FIXTURE.read_bytes().splitlines()[0]
+        for token in (b"640.00000000000000000001", b"16384.00000000000000001"):
+            raw = first.replace(b'"width":640.0', b'"width":' + token, 1)
+            run = subprocess.run(
+                [sys.executable, "-B", str(HOST_PATH), "--dry-run"],
+                input=raw + b"\n",
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(run.returncode, 2, token)
+            self.assertEqual(run.stdout, b"", token)
+            self.assertIn(b"invalid JSON", run.stderr, token)
+        valid = first.replace(b'"width":640.0', b'"width":640.000', 1)
+        run = subprocess.run(
+            [sys.executable, "-B", str(HOST_PATH), "--dry-run"],
+            input=valid + b"\n",
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout.decode("utf-8"))["width"], 640.0)
+
+    def test_hold_seconds_rejects_non_finite_and_out_of_range_values(self):
+        first = FIXTURE.read_bytes().splitlines()[0]
+        for value in ("nan", "inf", "-inf", "-1", "3601"):
+            run = subprocess.run(
+                [sys.executable, "-B", str(HOST_PATH), "--dry-run", "--hold-seconds", value],
+                input=first + b"\n",
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(run.returncode, 2, value)
+            self.assertEqual(run.stdout, b"", value)
+            self.assertIn(b"--hold-seconds", run.stderr, value)
+
+    def test_normalize_unicode_preserves_diagnostic_paths_for_nested_objects(self):
+        nested: dict[str, object] = {"bad": "\ud800"}
+        for index in range(10):
+            nested = {f"level_{index}": nested}
+        with self.assertRaisesRegex(host.FrameError, r"frame\.level_9.*\.level_0\.bad contains an unpaired"):
+            host._normalize_unicode(nested)
 
 
 if __name__ == "__main__":

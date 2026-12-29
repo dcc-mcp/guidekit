@@ -33,6 +33,7 @@ from typing import Any, Iterable
 
 PROTOCOL = "guidekit.canvas.v1"
 MAX_DIMENSION = 16_384
+MAX_HOLD_SECONDS = 3_600.0
 CAIRO_FORMAT_ARGB32 = 0
 CAIRO_OPERATOR_SOURCE = 1
 CAIRO_OPERATOR_OVER = 2
@@ -289,6 +290,25 @@ def _items(frame: dict[str, Any]) -> list[dict[str, Any]]:
             raise FrameError("canvas node budget exceeded")
     return items
 
+def _extent(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise FrameError(f"{name} must be a number")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise FrameError(f"{name} must be finite")
+        if value != value.to_integral_value():
+            raise FrameError("canvas extent must use integer pixels")
+        if value < 1 or value > MAX_DIMENSION:
+            raise FrameError("canvas extent is outside the host limit")
+        return float(value)
+    result = _number(value, name, positive=True)
+    if result != int(result):
+        raise FrameError("canvas extent must use integer pixels")
+    if result < 1.0 or result > MAX_DIMENSION:
+        raise FrameError("canvas extent is outside the host limit")
+    return result
+
+
 def validate_frame(frame: Any) -> dict[str, Any]:
     """Validate a successful Rust frame before it reaches a native window."""
 
@@ -301,17 +321,13 @@ def validate_frame(frame: Any) -> dict[str, Any]:
     seq = frame.get("seq")
     if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= (1 << 53) - 1:
         raise FrameError("seq must be an integer in the canvas sequence range")
-    if not isinstance(frame.get("op"), str) or not frame["op"]:
+    if not isinstance(frame.get("op"), str) or not frame["op"].strip():
         raise FrameError("op must be a nonblank string")
     if frame.get("input_passthrough") is not True:
         raise FrameError("canvas frame must be input_passthrough")
     screen = _key(frame.get("screen"), "screen")
-    width = _number(frame.get("width"), "width", positive=True)
-    height = _number(frame.get("height"), "height", positive=True)
-    if width != int(width) or height != int(height):
-        raise FrameError("canvas extent must use integer pixels")
-    if width < 1.0 or height < 1.0 or width > MAX_DIMENSION or height > MAX_DIMENSION:
-        raise FrameError("canvas extent is outside the host limit")
+    width = _extent(frame.get("width"), "width")
+    height = _extent(frame.get("height"), "height")
     if width * height > MAX_SURFACE_PIXELS:
         raise FrameError("canvas surface exceeds the host pixel budget")
     if not isinstance(frame.get("theme"), str) or frame["theme"] not in {"light", "dark"}:
@@ -757,39 +773,88 @@ def _reject_duplicate_pairs(pairs: list[tuple[Any, Any]]) -> dict[Any, Any]:
         result[key] = value
     return result
 
-def _normalize_unicode(value: Any, path: str = "frame") -> Any:
+def _normalize_unicode(value: Any, path: str = "frame", *, convert_decimals: bool = False) -> Any:
     # json.loads also accepts non-standard constants and can overflow finite
     # number tokens. Check every value before either retention or echo.
-    if isinstance(value, float) and not math.isfinite(value):
-        raise FrameError(f"{path} contains a non-finite number")
-    if isinstance(value, str):
-        output: list[str] = []
-        index = 0
-        while index < len(value):
-            code = ord(value[index])
-            if 0xD800 <= code <= 0xDBFF:
-                if index + 1 >= len(value) or not 0xDC00 <= ord(value[index + 1]) <= 0xDFFF:
-                    raise FrameError(f"{path} contains an unpaired high surrogate")
-                low = ord(value[index + 1])
-                output.append(chr(0x10000 + ((code - 0xD800) << 10) + low - 0xDC00))
-                index += 2
-                continue
-            if 0xDC00 <= code <= 0xDFFF:
-                raise FrameError(f"{path} contains an unpaired low surrogate")
-            output.append(value[index])
-            index += 1
-        return "".join(output)
-    if isinstance(value, list):
-        return [_normalize_unicode(item, f"{path}[{index}]") for index, item in enumerate(value)]
-    if isinstance(value, dict):
-        normalized: dict[Any, Any] = {}
-        for key, item in value.items():
-            normalized_key = _normalize_unicode(key, f"{path}.key")
-            if normalized_key in normalized:
-                raise FrameError(f"{path} has duplicate keys after Unicode normalization")
-            normalized[normalized_key] = _normalize_unicode(item, f"{path}.{normalized_key}")
-        return normalized
+    # Keep path segments on a shared stack to avoid O(n^2) string copying.
+    stack = [path]
+
+    def current_path() -> str:
+        return "".join(stack)
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, Decimal):
+            if not node.is_finite():
+                raise FrameError(f"{current_path()} contains a non-finite number")
+            if convert_decimals:
+                try:
+                    converted = float(node)
+                except (OverflowError, ValueError) as exc:
+                    raise FrameError(f"{current_path()} contains a non-finite number") from exc
+                if not math.isfinite(converted):
+                    raise FrameError(f"{current_path()} contains a non-finite number")
+                return converted
+            return node
+        if isinstance(node, float) and not math.isfinite(node):
+            raise FrameError(f"{current_path()} contains a non-finite number")
+        if isinstance(node, str):
+            output: list[str] = []
+            index = 0
+            while index < len(node):
+                code = ord(node[index])
+                if 0xD800 <= code <= 0xDBFF:
+                    if index + 1 >= len(node) or not 0xDC00 <= ord(node[index + 1]) <= 0xDFFF:
+                        raise FrameError(f"{current_path()} contains an unpaired high surrogate")
+                    low = ord(node[index + 1])
+                    output.append(chr(0x10000 + ((code - 0xD800) << 10) + low - 0xDC00))
+                    index += 2
+                    continue
+                if 0xDC00 <= code <= 0xDFFF:
+                    raise FrameError(f"{current_path()} contains an unpaired low surrogate")
+                output.append(node[index])
+                index += 1
+            return "".join(output)
+        if isinstance(node, list):
+            result = []
+            for index, item in enumerate(node):
+                stack.append(f"[{index}]")
+                try:
+                    result.append(walk(item))
+                finally:
+                    stack.pop()
+            return result
+        if isinstance(node, dict):
+            normalized: dict[Any, Any] = {}
+            for key, item in node.items():
+                stack.append(".key")
+                try:
+                    normalized_key = walk(key)
+                finally:
+                    stack.pop()
+                if normalized_key in normalized:
+                    raise FrameError(f"{current_path()} has duplicate keys after Unicode normalization")
+                stack.append(f".{normalized_key}")
+                try:
+                    normalized[normalized_key] = walk(item)
+                finally:
+                    stack.pop()
+            return normalized
+        return node
+
+    return walk(value)
+
+
+def _hold_seconds(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("hold-seconds must be a number") from exc
+    if not math.isfinite(value) or not 0.0 <= value <= MAX_HOLD_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"hold-seconds must be finite and between 0 and {MAX_HOLD_SECONDS:g}"
+        )
     return value
+
 
 def _json_lines(stream: Iterable[str | bytes]) -> Iterable[dict[str, Any]]:
     """Decode one raw UTF-8 line at a time before parsing or echoing it."""
@@ -811,8 +876,13 @@ def _json_lines(stream: Iterable[str | bytes]) -> Iterable[dict[str, Any]]:
         if not line.strip():
             continue
         try:
-            value = _normalize_unicode(json.loads(line, object_pairs_hook=_reject_duplicate_pairs), f"line {line_number}")
-        except (ValueError, RecursionError) as exc:
+            parsed = json.loads(line, parse_float=Decimal, object_pairs_hook=_reject_duplicate_pairs)
+            if isinstance(parsed, dict) and parsed.get("status") != "error":
+                for field in ("width", "height"):
+                    if isinstance(parsed.get(field), Decimal):
+                        _extent(parsed[field], field)
+            value = _normalize_unicode(parsed, f"line {line_number}", convert_decimals=True)
+        except (ValueError, RecursionError, InvalidOperation) as exc:
             raise FrameError(f"line {line_number}: invalid JSON: {exc}") from exc
         if not isinstance(value, dict):
             raise FrameError(f"line {line_number}: frame must be an object")
@@ -824,7 +894,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="validate and retain frames without opening a display")
     parser.add_argument("--window-id-file", help="write a JSON map of screen names to X11 window ids")
     parser.add_argument("--screen-map", metavar="PATH", help="UTF-8 JSON file with X11 root pixel origins for all incoming screen keys")
-    parser.add_argument("--hold-seconds", type=float, default=0.0, help="keep mapped windows alive after EOF for an external display check")
+    parser.add_argument(
+        "--hold-seconds",
+        type=_hold_seconds,
+        default=0.0,
+        help=f"keep mapped windows alive after EOF for an external display check (0 to {MAX_HOLD_SECONDS:g} seconds)",
+    )
     args = parser.parse_args(argv)
     try:
         screen_map = load_screen_map(args.screen_map)
