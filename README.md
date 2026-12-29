@@ -45,6 +45,33 @@ vx cargo test --locked --target-dir target -- --nocapture
 
 The tests require both shipped guides and compare the library and CLI at each step, completion and recovery. See [contract and decisions](CONTRACT.md).
 
+## Rust SDK releases
+
+[Release Please](.github/workflows/release-please.yml) manages the root `guidekit` crate.
+The crate ships the library, CLI, protocol documentation and test data. It builds
+without a desktop shell, Node.js, native overlays or installers.
+
+On a clean checkout, run the same packaging checks as the SDK job with stable Rust and Python 3.11 or newer.
+
+```sh
+python3 -m unittest discover -s tests/release -v
+python3 scripts/check_sdk.py
+cargo publish --locked --registry crates-io --dry-run
+```
+
+Conventional commits on `main` feed a version PR. The empty manifest bootstraps
+the first Rust release. Review the proposed version, lockfile and changelog
+before merging that PR. Once merged, the workflow creates a tag and a GitHub
+draft, tests the packaged sources, publishes to crates.io and checks the
+registry checksum before making the draft public.
+
+The version PR uses `PERSONAL_ACCESS_TOKEN` when available so its CI can run.
+The upload step alone receives `CARGO_REGISTRY_TOKEN`, which needs permission
+to publish `guidekit`, including creation for the first release. To resume an
+interrupted publish, run **Release Please** from `main` with the existing draft
+tag in `retry_tag`. A matching published crate is reused. A mismatched or
+yanked version stops the workflow.
+
 ## DCC Buddy 首次连接
 
 [首次连接示例](examples/dcc-buddy/README.md)使用合成快照验证检测、选择、连接和只读校验四步。以下命令在 Windows 仓库根目录运行，预期返回 active / verify / advanced。示例不会访问真实实例或启动客户端。
