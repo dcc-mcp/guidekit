@@ -3,7 +3,18 @@ name = "guidekit"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-exclude = ["/docs/demo/*.mp4", "/docs/demo/*.jpg"]
+description = "A headless Rust evaluator and annotation protocol for interactive onboarding guides"
+repository = "https://github.com/dcc-mcp/guidekit"
+readme = "README.md"
+publish = ["crates-io"]
+# Ship the Rust SDK, CLI and the data required by their integration tests.
+include = [
+    "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md",
+    "/AGENT_MARKING.md", "/CONTRACT.md", "/PRESENTATION.md", "/STREAM.md",
+    "/src/**", "/tests/*.rs", "/fixtures/*.json",
+    "/examples/blender/guide.json", "/examples/dcc-buddy/*.json",
+    "/examples/windows-overlay/curve-test.json", "/examples/windows-overlay/sketch.json",
+]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
