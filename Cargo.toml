@@ -3,6 +3,7 @@ name = "guidekit"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+exclude = ["/docs/demo/*.mp4", "/docs/demo/*.jpg"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

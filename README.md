@@ -4,6 +4,16 @@
 
 A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
 
+## Chrome walkthrough
+
+[![GuideKit points to the Releases link in Chrome](docs/demo/guidekit-chrome.jpg)](https://github.com/user-attachments/assets/b7fab881-ddb5-479b-b023-9c27f9105bd2)
+
+[Watch the four-step guide (MP4, 38 seconds)](https://github.com/user-attachments/assets/b7fab881-ddb5-479b-b023-9c27f9105bd2) · [Browser host and recording notes](docs/demo/README.md)
+
+Follow the Agent SDK from GitHub search to the DCC Buddy Windows installer.
+At **00:26**, Chrome narrows and the note moves below the same download link.
+The video ends after the downloaded file passes SHA-256 verification.
+
 ## Choose a rendering contract
 
 Run `guidekit capabilities` and inspect `entrypoints`. The top-level `generation` section applies only to `mark`. For ordinary generations below the reserved maximum, the same numbers have different meanings.
