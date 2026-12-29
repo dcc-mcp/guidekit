@@ -1,0 +1,22 @@
+{
+  "light": {
+    "version": 1,
+    "stroke": "#102544",
+    "accent": "#1559BC",
+    "note_bg": "#FFFEF8",
+    "note_fg": "#102544",
+    "ghost_pointer": "#00658D",
+    "heading_font": "\"Buddy Ink\", \"Segoe Print\", \"Kaiti SC\", \"Hiragino Sans\", system-ui, sans-serif",
+    "body_font": "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", sans-serif"
+  },
+  "dark": {
+    "version": 1,
+    "stroke": "#F1F7FC",
+    "accent": "#57D4F3",
+    "note_bg": "#142338",
+    "note_fg": "#F1F7FC",
+    "ghost_pointer": "#78E2FE",
+    "heading_font": "\"Buddy Ink\", \"Segoe Print\", \"Kaiti SC\", \"Hiragino Sans\", system-ui, sans-serif",
+    "body_font": "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", sans-serif"
+  }
+}

@@ -25,7 +25,7 @@ Use `guidekit::render_presentation_json(request: &str) -> Result<String, String>
 - All rendered frames set `input_passthrough: true`. Hosts must clip all actual drawn pixels—including `note` text/background, full stroke widths, arrowheads, and `circle` ellipses—to `frame.clip`.
 - For this original nested `render` protocol, `current_generation` is an inclusive floor. Generations below it return an empty `stale` frame, including delayed cancellations. An equal ordinary generation may replace the frame. An equal or newer cancellation (`stop`, `takeover`, `step_change`) clears all marks before geometry validation and increments the request generation with saturation. Ordinary rendering at `u64::MAX` fails. This preserves the original v1 contract. Use [agent mark](AGENT_MARKING.md) for strictly increasing shows and authoritative scoped clears. The [live stream](STREAM.md) has its own per-connection sequence numbers.
 - Supported scale factors are `1.0` (100%), `1.5` (150%), and `2.0` (200%).
-- Themes are `light` and `dark`, aligned with pinned `artwork.lock` design tokens.
+- Themes are `light` and `dark` with product-neutral fallback tokens. Product adapters may supply an optional versioned `surface.profile` (`version: 1`) containing plain font family lists (`heading_font`, `body_font`) and `#RRGGBB`/`#RRGGBBAA` hex overrides (`stroke`, `accent`, `note_bg`, `note_fg`, `ghost_pointer`); arbitrary CSS is rejected. See `examples/dcc-buddy/profile.json` for a consumer-boundary profile aligned with `artwork.lock`.
 - Speech and input execution remain outside the renderer.
 
 ## Shared Fixture

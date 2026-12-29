@@ -135,9 +135,43 @@ fn themes_reduced_motion_and_scaling() {
 }
 
 #[test]
-fn theme_tokens_match_pinned_artwork_lock_and_font_stack() {
+fn default_theme_tokens_are_product_neutral() {
     let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
     req["surface"]["theme"] = json!("light");
+    let light = render_cli(&req);
+    assert_eq!(light["tokens"]["stroke"], "#1F2937");
+    assert_eq!(light["tokens"]["accent"], "#2563EB");
+    assert_eq!(light["tokens"]["note_bg"], "#FFFFFF");
+    assert_eq!(light["tokens"]["note_fg"], "#1F2937");
+    assert_eq!(light["tokens"]["ghost_pointer"], "#0284C7");
+    assert!(!light["tokens"]["heading_font"]
+        .as_str()
+        .unwrap()
+        .contains("Buddy Ink"));
+    assert_eq!(light["tokens"]["heading_font"], HANDWRITING_FONT_STACK);
+    assert_eq!(light["tokens"]["body_font"], SYSTEM_FONT_STACK);
+
+    req["surface"]["theme"] = json!("dark");
+    let dark = render_cli(&req);
+    assert_eq!(dark["tokens"]["stroke"], "#F3F4F6");
+    assert_eq!(dark["tokens"]["accent"], "#60A5FA");
+    assert_eq!(dark["tokens"]["note_bg"], "#111827");
+    assert_eq!(dark["tokens"]["note_fg"], "#F3F4F6");
+    assert_eq!(dark["tokens"]["ghost_pointer"], "#38BDF8");
+    assert!(!dark["tokens"]["heading_font"]
+        .as_str()
+        .unwrap()
+        .contains("Buddy Ink"));
+}
+
+#[test]
+fn consumer_boundary_dcc_buddy_profile_matches_artwork_lock() {
+    let profiles: Value =
+        serde_json::from_str(include_str!("../examples/dcc-buddy/profile.json")).unwrap();
+    let mut req: Value = serde_json::from_str(FIXTURE).unwrap();
+
+    req["surface"]["theme"] = json!("light");
+    req["surface"]["profile"] = profiles["light"].clone();
     let light = render_cli(&req);
     assert_eq!(light["tokens"]["stroke"], "#102544");
     assert_eq!(light["tokens"]["accent"], "#1559BC");
@@ -150,12 +184,107 @@ fn theme_tokens_match_pinned_artwork_lock_and_font_stack() {
         .starts_with("\"Buddy Ink\""));
 
     req["surface"]["theme"] = json!("dark");
+    req["surface"]["profile"] = profiles["dark"].clone();
     let dark = render_cli(&req);
     assert_eq!(dark["tokens"]["stroke"], "#F1F7FC");
     assert_eq!(dark["tokens"]["accent"], "#57D4F3");
     assert_eq!(dark["tokens"]["note_bg"], "#142338");
     assert_eq!(dark["tokens"]["note_fg"], "#F1F7FC");
     assert_eq!(dark["tokens"]["ghost_pointer"], "#78E2FE");
+}
+
+#[test]
+fn profile_switching_changes_only_styles_and_tokens() {
+    fn strip_styles(frame: &Value) -> Value {
+        let mut copy = frame.clone();
+        if let Some(obj) = copy.as_object_mut() {
+            obj.remove("tokens");
+        }
+        if let Some(items) = copy["items"].as_array_mut() {
+            for item in items {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.remove("heading_font");
+                    obj.remove("body_font");
+                    obj.remove("font_family");
+                    obj.remove("stroke_color");
+                    obj.remove("color");
+                }
+            }
+        }
+        copy
+    }
+
+    let base: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut with_a = base.clone();
+    with_a["surface"]["profile"] = json!({
+        "version": 1,
+        "stroke": "#223344",
+        "accent": "#AA5500",
+        "note_bg": "#FFFDF0",
+        "note_fg": "#223344",
+        "ghost_pointer": "#0088AA",
+        "heading_font": "\"Alpha Sketch\", cursive, sans-serif",
+        "body_font": "\"Alpha Sans\", system-ui, sans-serif"
+    });
+    let mut with_b = base.clone();
+    with_b["surface"]["profile"] = json!({
+        "version": 1,
+        "stroke": "#111111FF",
+        "accent": "#CC0066CC",
+        "heading_font": "\"Beta Marker\", serif",
+        "body_font": "Inter, sans-serif"
+    });
+
+    let frame_none = render_cli(&base);
+    let frame_a = render_cli(&with_a);
+    let frame_b = render_cli(&with_b);
+
+    assert_ne!(frame_none["tokens"], frame_a["tokens"]);
+    assert_ne!(frame_a["tokens"], frame_b["tokens"]);
+    assert_eq!(
+        frame_a["items"][1]["heading_font"],
+        "\"Alpha Sketch\", cursive, sans-serif"
+    );
+    assert_eq!(
+        frame_b["items"][1]["heading_font"],
+        "\"Beta Marker\", serif"
+    );
+    // Unspecified overrides in Profile B keep neutral defaults
+    assert_eq!(
+        frame_b["tokens"]["note_bg"],
+        frame_none["tokens"]["note_bg"]
+    );
+
+    // Version, generation, scale, dpr, clip, hidden_anchors, IDs and geometry stay identical
+    assert_eq!(strip_styles(&frame_none), strip_styles(&frame_a));
+    assert_eq!(strip_styles(&frame_none), strip_styles(&frame_b));
+}
+
+#[test]
+fn profile_validation_rejects_bad_version_colors_and_css_injection() {
+    let base: Value = serde_json::from_str(FIXTURE).unwrap();
+    let bad_profiles = vec![
+        json!({ "version": 2, "stroke": "#112233" }),
+        json!({ "version": 1, "stroke": "accent" }),
+        json!({ "version": 1, "accent": "red" }),
+        json!({ "version": 1, "note_bg": "#12345" }),
+        json!({ "version": 1, "heading_font": "Arial; background: red" }),
+        json!({ "version": 1, "body_font": "url(https://example.invalid/x.woff2)" }),
+        json!({ "version": 1, "heading_font": "\"Unclosed" }),
+        json!({ "version": 1, "heading_font": "   " }),
+        json!({ "version": 1, "heading_font": "A".repeat(257) }),
+        json!({ "version": 1, "unknown_field": "#112233" }),
+    ];
+
+    for profile in bad_profiles {
+        let mut req = base.clone();
+        req["surface"]["profile"] = profile;
+        assert!(
+            guidekit::render_presentation_json(&req.to_string()).is_err(),
+            "expected profile rejection for {}",
+            req["surface"]["profile"]
+        );
+    }
 }
 
 #[test]
