@@ -86,17 +86,17 @@ fn agent_sdk_renders_brush_handwriting_and_target_note() {
     assert_eq!(direct["input_passthrough"], true);
     assert_eq!(direct["items"][0]["kind"], "brush");
     assert_eq!(direct["items"][0]["stroke_width"], 6.0);
-    assert_eq!(direct["items"][0]["stroke_color"], "#1559BC");
+    assert_eq!(direct["items"][0]["stroke_color"], "#2563EB");
     assert_eq!(
         direct["items"][0]["segments"][0][0],
         json!({"x": 0.0, "y": 40.0})
     );
     assert_eq!(direct["items"][1]["kind"], "text");
     assert_eq!(direct["items"][1]["font"], "handwriting");
-    assert!(direct["items"][1]["font_family"]
+    assert!(!direct["items"][1]["font_family"]
         .as_str()
         .unwrap()
-        .starts_with("\"Buddy Ink\""));
+        .contains("Buddy Ink"));
     assert_eq!(direct["items"][2]["kind"], "note");
 }
 

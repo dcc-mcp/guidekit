@@ -4,8 +4,9 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 pub const PRESENTATION_VERSION: u32 = 1;
+pub const PRESENTATION_PROFILE_VERSION: u32 = 1;
 pub const HANDWRITING_FONT_STACK: &str =
-    "\"Buddy Ink\", \"Segoe Print\", \"Kaiti SC\", \"Hiragino Sans\", system-ui, sans-serif";
+    "\"Segoe Print\", \"Kaiti SC\", \"Hiragino Sans\", cursive, system-ui, sans-serif";
 pub const SYSTEM_FONT_STACK: &str =
     "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", sans-serif";
 
@@ -635,10 +636,10 @@ pub enum TextFont {
 }
 
 impl TextFont {
-    fn family(self) -> &'static str {
+    fn family(self, tokens: &ThemeTokens) -> &str {
         match self {
-            Self::Handwriting => HANDWRITING_FONT_STACK,
-            Self::System => SYSTEM_FONT_STACK,
+            Self::Handwriting => &tokens.heading_font,
+            Self::System => &tokens.body_font,
         }
     }
 }
@@ -744,6 +745,33 @@ pub struct PresentationContract {
     pub marks: Vec<Mark>,
 }
 
+/// Optional, versioned semantic styling profile supplied by a product adapter.
+/// Only plain font family lists and `#RRGGBB` / `#RRGGBBAA` hex colors are accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresentationProfile {
+    #[serde(default = "default_profile_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub stroke: Option<String>,
+    #[serde(default)]
+    pub accent: Option<String>,
+    #[serde(default)]
+    pub note_bg: Option<String>,
+    #[serde(default)]
+    pub note_fg: Option<String>,
+    #[serde(default)]
+    pub ghost_pointer: Option<String>,
+    #[serde(default)]
+    pub heading_font: Option<String>,
+    #[serde(default)]
+    pub body_font: Option<String>,
+}
+
+fn default_profile_version() -> u32 {
+    PRESENTATION_PROFILE_VERSION
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surface {
@@ -755,6 +783,9 @@ pub struct Surface {
     /// with this display scale. Existing requests default to 1.0.
     #[serde(default = "default_device_pixel_ratio")]
     pub device_pixel_ratio: f32,
+    /// Optional product styling profile overriding the neutral fallback tokens.
+    #[serde(default)]
+    pub profile: Option<PresentationProfile>,
 }
 
 fn default_device_pixel_ratio() -> f32 {
@@ -779,13 +810,13 @@ pub struct RenderRequest {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ThemeTokens {
     pub theme: Theme,
-    pub stroke: &'static str,
-    pub accent: &'static str,
-    pub note_bg: &'static str,
-    pub note_fg: &'static str,
-    pub ghost_pointer: &'static str,
-    pub heading_font: &'static str,
-    pub body_font: &'static str,
+    pub stroke: String,
+    pub accent: String,
+    pub note_bg: String,
+    pub note_fg: String,
+    pub ghost_pointer: String,
+    pub heading_font: String,
+    pub body_font: String,
 }
 
 impl ThemeTokens {
@@ -793,25 +824,53 @@ impl ThemeTokens {
         match theme {
             Theme::Light => Self {
                 theme,
-                stroke: "#102544",
-                accent: "#1559BC",
-                note_bg: "#FFFEF8",
-                note_fg: "#102544",
-                ghost_pointer: "#00658D",
-                heading_font: HANDWRITING_FONT_STACK,
-                body_font: SYSTEM_FONT_STACK,
+                stroke: "#1F2937".into(),
+                accent: "#2563EB".into(),
+                note_bg: "#FFFFFF".into(),
+                note_fg: "#1F2937".into(),
+                ghost_pointer: "#0284C7".into(),
+                heading_font: HANDWRITING_FONT_STACK.into(),
+                body_font: SYSTEM_FONT_STACK.into(),
             },
             Theme::Dark => Self {
                 theme,
-                stroke: "#F1F7FC",
-                accent: "#57D4F3",
-                note_bg: "#142338",
-                note_fg: "#F1F7FC",
-                ghost_pointer: "#78E2FE",
-                heading_font: HANDWRITING_FONT_STACK,
-                body_font: SYSTEM_FONT_STACK,
+                stroke: "#F3F4F6".into(),
+                accent: "#60A5FA".into(),
+                note_bg: "#111827".into(),
+                note_fg: "#F3F4F6".into(),
+                ghost_pointer: "#38BDF8".into(),
+                heading_font: HANDWRITING_FONT_STACK.into(),
+                body_font: SYSTEM_FONT_STACK.into(),
             },
         }
+    }
+
+    pub fn with_profile(theme: Theme, profile: Option<&PresentationProfile>) -> Self {
+        let mut tokens = Self::for_theme(theme);
+        if let Some(profile) = profile {
+            if let Some(value) = &profile.stroke {
+                tokens.stroke = value.clone();
+            }
+            if let Some(value) = &profile.accent {
+                tokens.accent = value.clone();
+            }
+            if let Some(value) = &profile.note_bg {
+                tokens.note_bg = value.clone();
+            }
+            if let Some(value) = &profile.note_fg {
+                tokens.note_fg = value.clone();
+            }
+            if let Some(value) = &profile.ghost_pointer {
+                tokens.ghost_pointer = value.clone();
+            }
+            if let Some(value) = &profile.heading_font {
+                tokens.heading_font = value.clone();
+            }
+            if let Some(value) = &profile.body_font {
+                tokens.body_font = value.clone();
+            }
+        }
+        tokens
     }
 }
 
@@ -840,9 +899,9 @@ pub enum RenderedMark {
         anchor: Point,
         placement: Placement,
         heading: Option<String>,
-        heading_font: &'static str,
+        heading_font: String,
         body: String,
-        body_font: &'static str,
+        body_font: String,
     },
     Freehand {
         id: String,
@@ -868,7 +927,7 @@ pub enum RenderedMark {
         position: Point,
         text: String,
         font: TextFont,
-        font_family: &'static str,
+        font_family: String,
         font_size: f32,
         color: String,
         max_width: Option<f32>,
@@ -919,13 +978,82 @@ fn is_finite_point(p: Point) -> bool {
     p.x.is_finite() && p.y.is_finite()
 }
 
+fn valid_hex_color(value: &str) -> bool {
+    (value.len() == 7 || value.len() == 9)
+        && value.starts_with('#')
+        && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn valid_color(value: &str) -> bool {
     matches!(
         value,
         "stroke" | "accent" | "note_bg" | "note_fg" | "ghost_pointer"
-    ) || ((value.len() == 7 || value.len() == 9)
-        && value.starts_with('#')
-        && value[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+    ) || valid_hex_color(value)
+}
+
+fn valid_font_family_list(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return false;
+    }
+    for raw_entry in trimmed.split(',') {
+        let entry = raw_entry.trim();
+        if entry.is_empty() {
+            return false;
+        }
+        let inner = if let Some(rest) = entry.strip_prefix('"') {
+            match rest.strip_suffix('"') {
+                Some(unquoted) if !unquoted.is_empty() => unquoted,
+                _ => return false,
+            }
+        } else {
+            entry
+        };
+        if inner
+            .chars()
+            .any(|c| c.is_control() || !(c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_profile(profile: &PresentationProfile) -> Result<(), String> {
+    if profile.version != PRESENTATION_PROFILE_VERSION {
+        return Err(format!(
+            "unsupported presentation profile version: {}",
+            profile.version
+        ));
+    }
+    for (name, color) in [
+        ("stroke", &profile.stroke),
+        ("accent", &profile.accent),
+        ("note_bg", &profile.note_bg),
+        ("note_fg", &profile.note_fg),
+        ("ghost_pointer", &profile.ghost_pointer),
+    ] {
+        if let Some(value) = color {
+            if !valid_hex_color(value) {
+                return Err(format!(
+                    "invalid profile color {name}: expected #RRGGBB or #RRGGBBAA"
+                ));
+            }
+        }
+    }
+    for (name, font) in [
+        ("heading_font", &profile.heading_font),
+        ("body_font", &profile.body_font),
+    ] {
+        if let Some(value) = font {
+            if !valid_font_family_list(value) {
+                return Err(format!(
+                    "invalid profile font {name}: expected plain font family names"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn resolve_color(value: Option<&str>, tokens: &ThemeTokens) -> String {
@@ -1213,6 +1341,9 @@ pub(crate) fn validate_surface(surface: &Surface) -> Result<(), String> {
             "invalid surface id, clip bounds, scale or device_pixel_ratio (expected scale 1.0, 1.5 or 2.0 and device_pixel_ratio 0.25..=8.0)".into(),
         );
     }
+    if let Some(profile) = &surface.profile {
+        validate_profile(profile)?;
+    }
     Ok(())
 }
 
@@ -1276,7 +1407,7 @@ pub(crate) fn render_decided(
     req: &RenderRequest,
     action: FrameAction,
 ) -> Result<RenderFrame, String> {
-    let tokens = ThemeTokens::for_theme(req.surface.theme);
+    let tokens = ThemeTokens::with_profile(req.surface.theme, req.surface.profile.as_ref());
     let base_stroke = 2.0 * req.surface.scale;
     let clip = req.surface.clip;
 
@@ -1408,9 +1539,9 @@ pub(crate) fn render_decided(
                         anchor: clip.clip_point(p),
                         placement: placement.unwrap_or(Placement::Right),
                         heading: heading.clone(),
-                        heading_font: HANDWRITING_FONT_STACK,
+                        heading_font: tokens.heading_font.clone(),
                         body: body.clone(),
-                        body_font: SYSTEM_FONT_STACK,
+                        body_font: tokens.body_font.clone(),
                     });
                 } else {
                     push_hidden(&anchor.target_id);
@@ -1484,7 +1615,7 @@ pub(crate) fn render_decided(
                         position: *position,
                         text: text.clone(),
                         font: *font,
-                        font_family: font.family(),
+                        font_family: font.family(&tokens).to_string(),
                         font_size: font_size.unwrap_or(16.0 * req.surface.scale),
                         color: resolve_color(color.as_deref(), &tokens),
                         max_width: *max_width,
