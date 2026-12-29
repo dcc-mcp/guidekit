@@ -33,7 +33,7 @@ const { sample } = await guide.read(searchUrl, first);
 `call` sends a single `{task_id, method, params}` through `dcc_cua_task_call` and returns the MCP result. Supply the exact URL of the active document as `searchUrl`. The adapter requires the same visible foreground window, one driver-owned tab, fresh observations and a link that passes a hit test. A refused action with uncertain completion stops the sequence. Never replay a click to refresh the session.
 
 1. Match `sample.href` to the link in a fresh authorized observation. Follow it with the agent’s scoped input method. Verify the new document before showing the next step.
-2. Call `show(pageUrl, index)` for steps 2–4. GitHub loads Assets lazily. The host scrolls the open Assets section into view and waits for the matching release’s `x64-setup.exe` link.
+2. Call `show(pageUrl, index)` for steps 2–4. The host checks the visible Latest badge on the releases list and again next to the version on the release page. GitHub loads Assets lazily. The host scrolls the open Assets section into view and waits for the matching release’s `x64-setup.exe` link.
 3. With Step 4 active, call `resize({x, y, width, height})` in physical desktop pixels using a frame that fits the display. Call `read` again with the prior receipt. Check the same URL and generation, advancing paint ticks and the new placement. Restore the original bounds.
 4. After a verified download, pass `{path, asset}` as the third argument to `show(pageUrl, 4, download)`. The agent supplies a trusted local file and independently obtained release metadata (`name`, `url`, `size`, `digest`). The example checks the file before showing completion. It never runs it.
 

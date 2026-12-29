@@ -35,7 +35,7 @@ export function mount(frame, href, index, count, find, layout, demoMotion) {
   const previous = document.getElementById(slot);
   if (previous && typeof previous.disposeGuide !== 'function') throw Error('Overlay ID already in use');
   if (previous?.readGuide()?.generation >= frame.generation)
-    throw Error('A newer GuideKit frame is already visible');
+    throw Error('GuideKit already installed this or a newer frame');
   previous?.disposeGuide();
   const host = document.createElement('div');
   host.id = slot;
@@ -157,10 +157,10 @@ export function mount(frame, href, index, count, find, layout, demoMotion) {
       draw(line, 0, 210);
     }
     mounted = true;
-    sample = {step:index, generation:frame.generation, href, view, card:{...card,...pos},
+    sample = {step:index, href, view, card:{...card,...pos},
       target:{x,y,width:w,height:h}, tip:{x:endX,y:endY}, text:box.innerText};
   }
-  host.readGuide = () => ({ ...sample, ticks, elapsed:performance.now()-start,
+  host.readGuide = () => ({ ...sample, generation:frame.generation, ticks, elapsed:performance.now()-start,
     dpr:devicePixelRatio, visible:document.visibilityState === 'visible' && !!sample });
   // Only acknowledge an actual press on the measured link. Never synthesize input.
   target.addEventListener('pointerdown', event => {

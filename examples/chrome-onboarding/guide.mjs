@@ -21,24 +21,30 @@ function find(index) {
   if (location.origin !== 'https://github.com') return;
   const links = Array.from(document.links).filter(a => a.origin === location.origin &&
     a.getClientRects().length && getComputedStyle(a).visibility === 'visible');
+  const latest = container => container && links.some(a => container.contains(a) &&
+    a.pathname === repo+'/releases/latest' && a.textContent.trim() === 'Latest');
   if (index === 1 && path === '/search')
     return links.find(a => a.pathname === repo && a.textContent.trim() === repo.slice(1));
   if (index === 2 && path === repo)
     return links.find(a => a.pathname === repo+'/releases' && a.textContent.trim() === 'Releases');
   if (index === 3 && path === repo+'/releases') {
-    return links.find(a => a.pathname.startsWith(repo+'/releases/tag/') &&
-      /^DCC Buddy v\d+\.\d+\.\d+$/.test(a.textContent.trim()) &&
-      a.closest('section')?.querySelector('a[href$="/releases/latest"]'));
+    return links.find(a => /^DCC Buddy v\d+\.\d+\.\d+$/.test(a.textContent.trim()) &&
+      a.pathname === repo+'/releases/tag/'+a.textContent.trim().split(' ').pop() &&
+      latest(a.closest('section')));
   }
   if (index === 4 && path.startsWith(repo+'/releases/tag/')) {
     const tag = path.split('/').pop();
-    if (!/^v\d+\.\d+\.\d+$/.test(tag)) return;
+    const title = Array.from(document.querySelectorAll('main h1'))
+      .find(h => h.textContent.trim() === 'DCC Buddy '+tag);
+    // null is a rejected release. Only undefined can mean lazy asset loading.
+    if (!/^v\d+\.\d+\.\d+$/.test(tag) || !latest(title?.parentElement)) return null;
     const file = 'DCC.Buddy_' + tag.slice(1) + '_x64-setup.exe';
     return links.find(a => a.pathname === repo+'/releases/download/'+tag+'/'+file);
   }
 }
 
 async function measure(index, locate, demoMotion) {
+  if (document.hidden) throw Error('Chrome tab is hidden');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches && !demoMotion;
   const center = async element => {
     const rect = element.getBoundingClientRect();
@@ -50,26 +56,41 @@ async function measure(index, locate, demoMotion) {
       return;
     }
     const time = performance.now(), duration = Math.min(1050, 390 + Math.abs(end-start)*.38);
-    await new Promise(resolve => {
-      function move(now) {
-        if (!element.isConnected || document.hidden) return resolve();
-        const t = Math.min(1, Math.max(0,(now - time)/duration));
-        scrollTo({top:start+(end-start)*(t*t*(3-2*t)), behavior:'instant'});
-        if (t < 1) requestAnimationFrame(move);
+    await new Promise((resolve, reject) => {
+      let raf;
+      const timer = setTimeout(() => finish(Error('Scroll timed out')), duration + 1000);
+      function finish(error) {
+        clearTimeout(timer);
+        cancelAnimationFrame(raf);
+        document.removeEventListener('visibilitychange', onVisibility);
+        if (error) reject(error);
         else resolve();
       }
-      requestAnimationFrame(move);
+      function onVisibility() {
+        if (document.hidden) finish(Error('Chrome tab was hidden during scroll'));
+      }
+      function move(now) {
+        if (!element.isConnected || document.hidden) return finish(Error('Scroll target lost'));
+        const t = Math.min(1, Math.max(0,(now - time)/duration));
+        scrollTo({top:start+(end-start)*(t*t*(3-2*t)), behavior:'instant'});
+        if (t < 1) raf = requestAnimationFrame(move);
+        else finish();
+      }
+      document.addEventListener('visibilitychange', onVisibility);
+      raf = requestAnimationFrame(move);
     });
   };
   let a = locate(index);
+  if (a === null) return {error:'Release is not marked Latest'};
   if (!a && index === 4) {
     // GitHub requests expanded_assets only when the list enters the viewport.
     const assets = Array.from(document.querySelectorAll('details > summary'))
       .find(node => node.textContent.trim().startsWith('Assets') && node.parentElement.open);
     if (assets) {
       await center(assets);
-      for (let n = 0; n < 32 && !a; ++n) {
+      for (let n = 0; n < 32 && a === undefined; ++n) {
         await new Promise(resolve => setTimeout(resolve, 150));
+        if (document.hidden) throw Error('Chrome tab is hidden');
         a = locate(index);
       }
       if (a) await new Promise(resolve => setTimeout(resolve, 300));
@@ -81,10 +102,12 @@ async function measure(index, locate, demoMotion) {
     await center(a);
     await new Promise(resolve => setTimeout(resolve, 160));
   }
-  if (!a.isConnected || locate(index) !== a) return {error:'Link changed while scrolling'};
+  if (document.hidden || !a.isConnected || locate(index) !== a) return {error:'Link changed while scrolling'};
   const {x, y, width, height} = a.getBoundingClientRect();
   const hit = document.elementFromPoint(x+width/2, y+height/2);
   return {href:a.href, link:a.innerText, page:location.href, target:{x, y, width, height},
+    latestTag:index === 3 ? a.pathname.split('/').pop() :
+      index === 4 ? location.pathname.split('/').pop() : null,
     view:{width:document.documentElement.clientWidth,height:innerHeight}, dpr:devicePixelRatio,
     focused:document.hasFocus(), visible:document.visibilityState === 'visible', reachable:a.contains(hit)};
 }
@@ -121,13 +144,14 @@ export function presentation(data, generation, download, demoMotion = false) {
       target.x + target.width > view.width || target.y + target.height > view.height)
     throw Error('No verified in-view target');
   const tag = path.split('/').pop();
-  const release = path === repo+'/releases/tag/'+tag && /^v\d+\.\d+\.\d+$/.test(tag);
+  const release = path === repo+'/releases/tag/'+tag && /^v\d+\.\d+\.\d+$/.test(tag)
+    && data.latestTag === tag;
   const releases = release || path === repo+'/releases';
   const installation = repo+'/releases/download/'+tag+'/DCC.Buddy_'+tag.slice(1)+'_x64-setup.exe';
   const stable = /^\/dcc-mcp\/dcc-mcp-desktop\/releases\/tag\/v\d+\.\d+\.\d+$/;
   if (!(path === '/search' && link.pathname === repo ||
         path === repo && link.pathname === repo+'/releases' ||
-        path === repo+'/releases' && stable.test(link.pathname) ||
+        path === repo+'/releases' && stable.test(link.pathname) && data.latestTag === link.pathname.split('/').pop() ||
         release && link.pathname === installation))
     throw Error('Unexpected repository, release or installer');
   const facts = {

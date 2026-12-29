@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {presentation} from './guide.mjs';
-import {place} from './overlay.mjs';
+import {measureExpression, presentation} from './guide.mjs';
+import {runInNewContext} from 'node:vm';
+import {mount, place} from './overlay.mjs';
 import {chromeGuide} from './session.mjs';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, writeFileSync, unlinkSync, rmdirSync} from 'node:fs';
@@ -14,7 +15,8 @@ const urls = ['https://github.com/search?q=dcc-mcp-desktop', repo, repo+'/releas
 const target = {x:90, y:249.75, width:205, height:17.5};
 const view = {width:1057, height:517};
 const card = {width:303, height:138};
-const data = {view, target, visible:true, reachable:true, focused:true, dpr:2, page:urls[3], href:urls[4]};
+const data = {view, target, visible:true, reachable:true, focused:true, dpr:2,
+  page:urls[3], href:urls[4], latestTag:'v1.2.3'};
 
 test('each observed destination advances the Rust evaluator and uses CSS pixels once', () => {
   for (const [i,id] of ['repository','releases','latest','windows'].entries()) {
@@ -45,6 +47,76 @@ test('missing and off-page targets never produce a fallback frame', () => {
     {target:{...target,y:516}},{href:'https://example.org/'}])
     assert.throws(() => presentation({...data,...change}, 2), /No verified/);
   assert.throws(() => presentation(data, 0), /No verified/);
+});
+
+test('a stable tag alone never proves this is the latest release', async () => {
+  for (const latestTag of [undefined, 'v1.2.4']) {
+    assert.throws(() => presentation({...data,latestTag}, 1), /Unexpected/);
+    assert.throws(() => presentation({...data,latestTag,page:urls[2],href:urls[3]}, 1), /Unexpected/);
+  }
+  const result = await runInNewContext(measureExpression(4), {
+    location:new URL(data.page), matchMedia:() => ({matches:true}),
+    document:{links:[],querySelectorAll:() => [{textContent:'DCC Buddy v1.2.3',parentElement:{}}]}
+  });
+  assert.equal(result.error,'Release is not marked Latest');
+});
+
+test('a suspended animation rejects without measuring a partially scrolled link', async () => {
+  for (const hidden of [false,true]) {
+    const link = Object.assign(new URL(repo), {
+      getClientRects:() => [target], textContent:'dcc-mcp/dcc-mcp-desktop',
+      getBoundingClientRect:() => ({...target,top:990,bottom:1008}),isConnected:true
+    });
+    let timer, listener, cancelled;
+    const document = {
+      links:[link],hidden:false,scrollingElement:{scrollHeight:2000},
+      addEventListener:(_,fn) => {listener=fn;},
+      removeEventListener:() => {listener=null;},
+      elementFromPoint:() => assert.fail('no hit testing after an interrupted scroll')
+    };
+    const pending = runInNewContext(measureExpression(1), {
+      location: new URL(urls[0]),document,scrollY:0,innerHeight:500,
+      getComputedStyle:() => ({visibility:'visible'}),matchMedia:() => ({matches:false}),
+      performance:{now:() => 10}, requestAnimationFrame:() => 42,
+      cancelAnimationFrame:id => {cancelled=id;},
+      setTimeout:fn => {timer=fn;return 1;},clearTimeout:() => {timer=null;}
+    });
+    if (hidden) {
+      document.hidden = true;
+      listener();
+    } else timer();
+    await assert.rejects(pending,hidden ? /hidden during scroll/ : /timed out/);
+    assert.equal(cancelled,42);
+    assert.equal(timer,null);
+    assert.equal(listener,null);
+  }
+});
+
+test('an offscreen target retains its installed generation and rejects late frames', () => {
+  const {frame} = presentation(data, 7);
+  const targetLink = {href:data.href, isConnected:true, addEventListener(){},
+    getBoundingClientRect:() => ({...target,y:-100,right:295,bottom:-82.5})};
+  const element = {style:{setProperty(){}},setAttribute(){},append(){}};
+  let installed;
+  const context = {
+    frame,place,AbortController,matchMedia:()=>({matches:true}),devicePixelRatio:2,
+    performance:{now:()=>0},requestAnimationFrame:()=>1,innerHeight:517,
+    find:()=>targetLink,window:{addEventListener(){}},
+    document:{
+      visibilityState:'visible',
+      documentElement:{clientWidth:1057,append(node){installed=node;}},
+      getElementById:()=>installed,
+      createElement:()=>({...element,isConnected:true,
+        attachShadow:()=>({querySelector:()=>({...element,offsetWidth:303,offsetHeight:138})})})
+    }
+  };
+  const install = '('+mount+')(frame,find().href,4,4,find,place,false)';
+  const receipt = runInNewContext(install, context);
+  assert.equal(receipt.visible,false);
+  assert.equal(receipt.generation,7);
+  context.frame = {...frame,generation:6};
+  assert.throws(() => runInNewContext(install,context), /newer frame/);
+  assert.equal(installed.readGuide().generation,7);
 });
 
 test('completion requires an exact release asset and independent file evidence', () => {
