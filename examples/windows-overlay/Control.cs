@@ -183,10 +183,10 @@ internal sealed class ControlsWindow : PassiveForm {
             }
             string path=Path.Combine(Audit.Folder,"ink-demo.json");
             int seconds=600;
-            bool exclude=false, sketch=false, stream=false;
+            bool exclude=false, sketch=false, stream=false, scenePipe=false, hud=false;
             bool dockLeft=false, allowRedraw=false, lesson=false, zoom=false, styles=false;
             IntPtr target=IntPtr.Zero;
-            string drawing=null;
+            string drawing=null, mirrorDir=null;
             double speed=1;
             var probes=new List<Point>();
             for(int i=0;i<args.Length;i++) {
@@ -198,12 +198,15 @@ internal sealed class ControlsWindow : PassiveForm {
                 case "--exclude-test": exclude=true; break;
                 case "--sketch": sketch=true; break;
                 case "--stream": stream=true; break;
+                case "--scene-pipe": scenePipe=true; break;
+                case "--hud": hud=true; break;
                 case "--controls-left": dockLeft=true; break;
                 case "--allow-redraw": allowRedraw=true; break;
                 case "--lesson": lesson=true; break;
                 case "--zoom-controls": zoom=true; break;
                 case "--style-controls": styles=true; break;
                 case "--bind-window": target=new IntPtr(long.Parse(args[++i],CultureInfo.InvariantCulture)); break;
+                case "--mirror": mirrorDir=Path.GetFullPath(args[++i]); break;
                 case "--draw": sketch=true; drawing=Path.GetFullPath(args[++i]); break;
                 case "--speed": speed=double.Parse(args[++i],CultureInfo.InvariantCulture); break;
                 case "--verify": Verification.Run(); return;
@@ -218,6 +221,16 @@ internal sealed class ControlsWindow : PassiveForm {
                     foreach (var s in Screen.AllScreens)
                         Audit.Write("screen",new {s.DeviceName,s.Primary,rect=s.Bounds.ToString(),dpi=Native.Dpi(s)});
                     return;
+                case "--preview": {
+                    // --preview frame.json out.png [background.png] [seconds] [offsetX offsetY]
+                    string bg=args.Length>i+3 ? args[i+3] : null;
+                    if (bg=="-") bg=null;
+                    double at=args.Length>i+4 ? InkPreview.ParseSeconds(args[i+4]) : double.MaxValue;
+                    float ox=args.Length>i+6 ? float.Parse(args[i+5],CultureInfo.InvariantCulture) : 0;
+                    float oy=args.Length>i+6 ? float.Parse(args[i+6],CultureInfo.InvariantCulture) : 0;
+                    InkPreview.Run(args[i+1],args[i+2],bg,at,ox,oy);
+                    return;
+                }
                 default: throw new ArgumentException("Unknown option");
                 }
             }
@@ -231,6 +244,10 @@ internal sealed class ControlsWindow : PassiveForm {
             Audit.Write("start",new {display.DeviceName,rect=display.Bounds.ToString(),dpi=Native.Dpi(display),seconds,exclude,
                 foreground=Native.GetForegroundWindow().ToInt64()});
             IntPtr panel;
+            if (scenePipe) {
+                SceneDirector.Run(display, target, seconds, hud, mirrorDir);
+                return;
+            }
             if (allowRedraw && zoom) throw new ArgumentException("Choose one control mode");
             using(var form=stream ? (Form)new LiveWindow(display,seconds,probes.ToArray(),dockLeft,allowRedraw,lesson,target,zoom,styles) :
                     new ControlsWindow(display,path,seconds,exclude,probes.ToArray(),sketch,drawing,speed)) {

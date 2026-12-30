@@ -65,6 +65,7 @@ internal static class Native
         LayerUpdate update;
         bool full;
         internal bool Full { get { return full; } }
+        internal IntPtr Bits { get { return ptr; } }
         internal readonly Bitmap Bitmap;
         internal Surface(Size size) {
             try {

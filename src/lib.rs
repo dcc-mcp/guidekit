@@ -3,13 +3,42 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
 pub mod agent;
+pub mod catalog;
+pub mod ink;
+pub mod physics;
 pub mod presentation;
+pub mod raster;
 pub mod stream;
+pub mod tools;
 pub use agent::{
-    agent_capabilities_json, render_agent_mark_json, CoordinateSpace, AGENT_MARK_PROTOCOL,
+    agent_capabilities_json, render_agent_mark, render_agent_mark_json, AgentMarkOperation,
+    AgentMarkRequest, CaptureHint, CoordinateSpace, PictureSize, AGENT_MARK_PROTOCOL,
 };
-pub use presentation::render_presentation_json;
+pub use catalog::{agent_mark_request_schema, MarkSpec, LIMITS, MARKS};
+pub use ink::{
+    hit_test_selection_handle, selection_handle_rects, InkPen, InkSample, InkScribe, InkStroke,
+    InkStyle, MarqueeHandle, ALL_MARQUEE_HANDLES,
+};
+pub use physics::{
+    critically_damped_ease, effective_pointer_distance, evaluate_cursor_motion, ink_noise,
+    pointer_move_duration_preset, pointer_move_duration_speed, resolve_platter_offsets,
+    resolve_skydive_color, smooth_ink_polyline, spring_pop, spring_pop_scale, CursorFlightMode,
+    CursorFrameState, CursorSegment, InkDab, InkPacer, LayoutMetrics, PointerSpeedPreset,
+    RasterInkPen, Spring2D, SpringParams, TapBurst, TapRing, TextStyle, TrailSample, Vec2,
+};
+pub use presentation::{
+    render_presentation_json, BrushNib, BrushWidthModel, MarqueeAction, NoteAppearance,
+    RenderFrame, RenderedMark, StatusPillVariant, TextAlign, WhiteboardPaper,
+};
+pub use raster::{
+    callout_pill_layout, draw_gaussian_box_shadow, draw_marquee, frame_ink_duration,
+    mark_ink_duration, rasterize_ink_stroke, rasterize_marker_stroke, render_frame_at,
+    stamp_beer_lambert_dab, stamp_chisel_marker_dab, stamp_chisel_marker_dab_oriented,
+    ActiveEraserTip, CalloutLayout, ChiselHighlighterLayer, DirtyRect, IncrementalInkLayer,
+    IncrementalSceneInk, PixelFormat, RasterBuffer, Rgba,
+};
 pub use stream::{InkStream, INK_PROTOCOL};
+pub use tools::{agent_tools_json, call_agent_tool_json, PATCH_TOOL, TOOL_CALL_PROTOCOL};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +64,7 @@ struct Step {
 }
 
 fn key(s: &str) -> bool {
-    (1..=128).contains(&s.len())
+    (1..=catalog::LIMITS.max_key_bytes).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }

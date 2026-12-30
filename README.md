@@ -4,6 +4,14 @@
 
 A headless Rust evaluator for ordered, fact-driven guides. Hosts supply boolean snapshots and render the next instruction. A guide cannot run code.
 
+## Real-Web DOM Annotation & Bilingual Translation · 33 seconds (2K)
+
+[![GuideKit live DOM annotation and Chinese translation on dcc-mcp GitHub homepage](docs/demo/guidekit-web-github-annotation.jpg)](https://github.com/dcc-mcp/guidekit/releases/download/v0.1.0/guidekit-web-github-annotation-2k.mp4)
+
+[Watch the 2K MP4 (2560×1440, 30 fps, 33 s)](https://github.com/dcc-mcp/guidekit/releases/download/v0.1.0/guidekit-web-github-annotation-2k.mp4) · [Web SDK (`@guidekit/sdk`)](packages/guidekit-js/index.mjs) · [DOM & Text-Range Recognition](packages/guidekit-js/dom.mjs)
+
+Recorded live on [`https://github.com/dcc-mcp`](https://github.com/dcc-mcp) using `@guidekit/sdk` (`Range.getClientRects()` exact text underlines, non-darkening 30° chisel highlighter, outward-only DOM marquee & lasso selections with zero icon slicing, collision-free Chinese margin translation notes, and clickable `×` status pill dismissal) and finished 1:1 unscaled at 2K (`2560×1440`) via StageCut `auto-camera --focus-track`.
+
 ## Chrome walkthrough
 
 [![GuideKit points to the Releases link in Chrome](docs/demo/guidekit-chrome.jpg)](https://github.com/user-attachments/assets/b7fab881-ddb5-479b-b023-9c27f9105bd2)
@@ -28,11 +36,22 @@ Supply the active session's current generation on each frame. Do not treat a str
 
 For CUA, Agent Buddy and other agent adapters, see [Agent Mark SDK](AGENT_MARKING.md). It provides the `guidekit mark` JSON protocol for target notes, handwritten screen text, brush strokes and inert overlay frames.
 
-Reference findings for Windows and macOS overlay implementations are recorded in [Marking research](MARKING_RESEARCH.md).
+To register marking with a model, see [Agent tools](AGENT_TOOLS.md). `guidekit tools` emits MCP-compatible tool definitions and `guidekit schema` emits a JSON Schema, both generated from one mark catalog. `guidekit call` merges a model tool call with host state and reports which marks are visible, hidden or clipped.
 
 The [local Windows overlay](examples/windows-overlay/README.md) runs the CLI and presents its output in a native, click-through window. Try the progressive brush example, replay a custom request, or inspect timing and cleanup locally. The example is independent of any agent installation.
 
 For real-time input, see [Native ink stream](STREAM.md). It covers ordered pen events, grouped handwriting, progressive typed replies and selection scaling.
+
+## Pure-Rust Raster Engine, GPU Overlay, Multi-Language SDKs & Agent Skills
+
+- **22-Mark Pure-Rust `guidekit::raster` (zero extra deps)**: Beer-Lambert organic wet-ink dab absorption, per-fiber-ceiling `3.2:1` Copic broad `marker` (non-flattening bristle channels), 4×4 subpixel MSAA `30°` slanted non-darkening `chisel_highlighter`, animated-head subtractive `eraser`, 3D spatial depth (`box3d` perspective cage with hidden dashed back edges & RGB `X/Y/Z` triad, `perspective_tilt` 3D ground orbit `circle`, soaring `elevation` solid notched & hand `arrow`), Skydive floating `status_pill` (`working` 3.6 s shimmer / `pause_confirm` countdown / `notice` Guardian alert), borderless webpage reading `margin` notes (`badge_number` `①..⑳`) + color-coded `underline`, CJK + Latin centered `text`, pull-out `whiteboard`, progressive `reply`, unified glass `callout` pills, two-pass marching-ants + 8-handle `marquee`, incremental dirty-rect ink (`IncrementalSceneInk`), and deterministic PNG encoding.
+- **60 FPS Native Windows GPU Overlay (`crates/guidekit-overlay`)**: GPU-first Direct3D11 + Direct2D1 + DirectComposition (`WS_EX_NOREDIRECTIONBITMAP`) + DirectWrite (`YouYuan`/`Segoe Print`/`Microsoft YaHei UI`) host. Supports product-onboarding PID window tracking (`--bind-pid` / IPC `bind_target`) with true Z-order occlusion auto-hide (`hide_when_occluded: true` hides immediately when a foreign/topmost window covers the target, and Win32 `SetWindowRgn` `RGN_DIFF` region-clips partial side overlaps so zero pixels bleed over foreign apps), interactive click-to-dismiss native close chips (`AnnotationCloseSurfaceWindows`), multi-monitor independent board persistence (`--list-monitors` / `bind_monitor` / `DisplayAnnotationBoards`), `WDA_EXCLUDEFROMCAPTURE`, Named Pipe IPC, `YieldOverlay` lease handoff, and decoupled background-thread `PrintWindow` mirror recording.
+- **Multi-Product Thin SDKs**:
+  - `crates/guidekit-client`: Zero-Tokio sync Rust IPC client (`\\.\pipe\guidekit-v1` & `\\.\pipe\dcc-buddy-v1`), `<2 ns` `GUIDEKIT_DISABLE=1` no-op, fluent `SceneBuilder` covering all 22 marks, `BindTarget`/`BindMonitor`/`DismissMark`, and `YieldOverlay` / `RestoreOverlay`.
+  - `crates/guidekit-ffi`: C ABI (`cdylib`/`staticlib` + `include/guidekit.h`) including `guidekit_render_frame_rgba` for C++/C#/DCC native plugins.
+  - `python/guidekit`: Zero-dependency pure-Python SDK for Blender, Maya, Houdini, Nuke, and desktop orchestrators.
+  - `packages/guidekit-js`: Zero-dependency ESM + TypeScript + Canvas2D SDK (`@guidekit/sdk`) for WebView/AuroraView/Electron.
+- **Agent Skills Plugin (`plugins/guidekit/`)**: Canonical multi-agent plugin (`guidekit-mark` + `guidekit-host` skills) validated by `scripts/validate_plugin.py` and co-bundled offline with StageCut (`edit.guidekit`, `stagecut annotate`, `stagecut guidekit`).
 
 ## Quick start
 
@@ -44,6 +63,13 @@ vx cargo test --locked --target-dir target -- --nocapture
 ```
 
 The tests require both shipped guides and compare the library and CLI at each step, completion and recovery. See [contract and decisions](CONTRACT.md).
+
+Measure the per-frame hot paths with the dependency-free harness. Pass a substring to filter.
+
+```powershell
+vx cargo bench --bench hot_paths
+vx cargo bench --bench hot_paths -- crossing
+```
 
 ## Rust SDK releases
 

@@ -1,0 +1,15 @@
+[package]
+name = "guidekit-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "C ABI / shared-library bridge for embedding GuideKit protocol and pure-Rust pixel rasterizer in C++, C#, Python, and DCC plugins"
+repository = "https://github.com/dcc-mcp/guidekit"
+
+[lib]
+name = "guidekit_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+guidekit = { path = "../.." }
+serde_json = "1"

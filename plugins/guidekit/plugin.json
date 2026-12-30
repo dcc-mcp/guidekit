@@ -1,0 +1,51 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "guidekit",
+  "version": "0.1.0",
+  "description": "Inert, click-through screen annotation protocol, Beer-Lambert hand-drawn wet ink, 4x4 MSAA non-darkening chisel highlighters, animated marching-ants marquee selections, and native GPU overlay SDK for AI agents and DCC hosts.",
+  "author": {
+    "name": "DCC-MCP",
+    "url": "https://github.com/dcc-mcp"
+  },
+  "homepage": "https://github.com/dcc-mcp/guidekit",
+  "repository": "https://github.com/dcc-mcp/guidekit",
+  "license": "MIT",
+  "keywords": [
+    "guidekit",
+    "dcc-mcp",
+    "dcc-buddy",
+    "skydive",
+    "overlay",
+    "annotations",
+    "hand-ink",
+    "marquee",
+    "stagecut",
+    "cua"
+  ],
+  "skills": [
+    "./skills/guidekit-mark",
+    "./skills/guidekit-host"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "GuideKit",
+        "shortDescription": "Draw inert hand-drawn ink, chisel highlights, and marching-ants selections over live apps",
+        "longDescription": "Author deterministic, click-through visual guidance across desktop apps, browsers, and DCC viewports (Blender, Maya, Houdini, 3ds Max, Unreal) using GuideKit's 17-mark catalog, Beer-Lambert wet ink, 4x4 MSAA chisel highlighters, and 8-handle marquee selections.",
+        "developerName": "DCC-MCP",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://github.com/dcc-mcp/guidekit",
+        "defaultPrompt": [
+          "Highlight the target button with hand-drawn ink and a floating callout platter",
+          "Draw an animated marquee selection around the viewport region and export a StageCut cue",
+          "Integrate guidekit-client or guidekit-ffi into this host application"
+        ],
+        "brandColor": "#60CDFF",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/icon.svg",
+        "supportURL": "https://github.com/dcc-mcp/guidekit/issues"
+      }
+    }
+  }
+}

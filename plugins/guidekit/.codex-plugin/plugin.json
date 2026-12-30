@@ -1,0 +1,6 @@
+{
+  "name": "guidekit",
+  "version": "0.1.0",
+  "description": "Inert screen annotation protocol, hand-drawn Beer-Lambert wet ink, chisel highlighters, marching-ants marquees, and native GPU overlay SDK.",
+  "skills": ["./skills/guidekit-mark", "./skills/guidekit-host"]
+}

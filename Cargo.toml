@@ -10,8 +10,9 @@ publish = ["crates-io"]
 # Ship the Rust SDK, CLI and the data required by their integration tests.
 include = [
     "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md",
-    "/AGENT_MARKING.md", "/CONTRACT.md", "/PRESENTATION.md", "/STREAM.md",
-    "/src/**", "/tests/*.rs", "/fixtures/*.json",
+    "/AGENT_MARKING.md", "/AGENT_TOOLS.md", "/CONTRACT.md", "/PRESENTATION.md", "/STREAM.md",
+    "/src/**", "/tests/*.rs", "/benches/*.rs", "/fixtures/*.json",
+    "/examples/agent-mark/request.json",
     "/examples/blender/guide.json", "/examples/dcc-buddy/*.json",
     "/examples/windows-overlay/curve-test.json", "/examples/windows-overlay/sketch.json",
 ]
@@ -19,3 +20,7 @@ include = [
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[[bench]]
+name = "hot_paths"
+harness = false

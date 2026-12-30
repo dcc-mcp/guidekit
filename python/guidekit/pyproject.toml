@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guidekit"
+version = "0.1.0"
+description = "Zero-dependency Python SDK for GuideKit inert screen annotations, Beer-Lambert hand ink, chisel highlighters, and marching-ants marquees across DCC hosts."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "DCC-MCP" }]
+keywords = ["guidekit", "dcc-mcp", "overlay", "annotations", "blender", "maya", "houdini"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["guidekit*"]

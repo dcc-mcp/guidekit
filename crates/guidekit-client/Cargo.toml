@@ -1,0 +1,12 @@
+[package]
+name = "guidekit-client"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-Tokio, sub-microsecond sync IPC client and typed scene builder for GuideKit / DCC-Buddy overlays"
+repository = "https://github.com/dcc-mcp/guidekit"
+
+[dependencies]
+guidekit = { path = "../.." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

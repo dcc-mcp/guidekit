@@ -14,7 +14,7 @@ $bin = Join-Path $TargetDir 'debug'
 $common = @('/nologo','/platform:x64','/codepage:65001','/optimize+','/warnaserror+',
             '/r:System.Web.Extensions.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll')
 $hostFiles = 'Native.cs','Paint.cs','Host.cs','Control.cs','Verification.cs','Sketch.cs','Timing.cs','FrameClock.cs',
-             'LiveCanvas.cs','LiveWindow.cs','LivePipe.cs','WindowBinding.cs','Lettering.cs','WheelGuard.cs','BatchChecks.cs'
+             'LiveCanvas.cs','LiveWindow.cs','LivePipe.cs','WindowBinding.cs','Lettering.cs','WheelGuard.cs','BatchChecks.cs','SceneDirector.cs','InkPreview.cs','Mirror.cs'
 $anchorFiles = 'GuideAnchor.cs','MotionSignals.cs','AnchorFixture.cs'
 function New-CompilerStep([string]$Name, [string[]]$Options, [string[]]$Sources) {
     $sourceFiles = @($Sources | ForEach-Object { Join-Path $PSScriptRoot $_ })
