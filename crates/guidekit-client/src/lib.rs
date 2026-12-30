@@ -1,9 +1,12 @@
-//! Thin, synchronous, zero-Tokio IPC client & typed scene builder for GuideKit
-//! and DCC-Buddy overlay daemons.
+//! Thin, synchronous, zero-Tokio `ipckit`-backed IPC client & typed scene
+//! builder for GuideKit and DCC-Buddy overlay daemons.
 //!
 //! Designed for embedding directly in latency-sensitive hosts (`dcc-buddy`,
 //! `dcc-cua`, `dcc-mcp-desktop`, `dcc-skydive`, Rust/Python DCC adapters):
 //!
+//! - **Unified `ipckit` transport**: shares [`ipckit::LocalSocketStream`] and
+//!   [`ipckit::LocalSocketListener`] with the rest of the `dcc-mcp` ecosystem
+//!   (Windows Named Pipes / Unix domain sockets, zero Tokio runtime required).
 //! - **Headless fast-path (`< 2 ns`)**: setting `GUIDEKIT_DISABLE=1` or
 //!   `DCC_BUDDY_DISABLE=1` short-circuits every call with an `AtomicU8` check
 //!   before allocating or touching the OS.
@@ -13,6 +16,8 @@
 //!   `~/.dcc-mcp/buddy.sock`.
 //! - **Atomic capture handoff (`YieldOverlay` / `RestoreOverlay`)**: matches
 //!   the 15 ms `dcc-buddy` RFC-0001 lease protocol with fail-safe `ttl_ms`.
+
+pub use ipckit::{IpcError, LocalSocketListener, LocalSocketStream};
 
 use guidekit::agent::{
     render_agent_mark, AgentMarkOperation, AgentMarkRequest, CaptureHint, CoordinateSpace,
@@ -946,6 +951,12 @@ fn dcc_buddy_endpoint() -> String {
     }
 }
 
+/// Bind a cross-platform `ipckit` local-socket listener for an overlay host
+/// (`\\.\pipe\...` on Windows, Unix domain socket path on Unix).
+pub fn bind_listener(endpoint: &str) -> ipckit::Result<LocalSocketListener> {
+    LocalSocketListener::bind(endpoint)
+}
+
 fn is_missing_daemon(err: &io::Error) -> bool {
     matches!(
         err.kind(),
@@ -956,19 +967,42 @@ fn is_missing_daemon(err: &io::Error) -> bool {
     )
 }
 
-#[cfg(windows)]
-fn write_endpoint(path: &str, msg: &WireMessage) -> io::Result<()> {
-    let mut pipe = std::fs::OpenOptions::new().write(true).open(path)?;
-    serde_json::to_writer(&mut pipe, msg)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    pipe.write_all(b"\n")?;
-    pipe.flush()
+fn map_ipc_error(err: IpcError) -> io::Error {
+    match err {
+        IpcError::NotFound(msg) => io::Error::new(io::ErrorKind::NotFound, msg),
+        IpcError::PermissionDenied(msg) => io::Error::new(io::ErrorKind::PermissionDenied, msg),
+        IpcError::Closed => io::Error::new(io::ErrorKind::BrokenPipe, "ipc channel closed"),
+        IpcError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "ipc timed out"),
+        IpcError::WouldBlock => io::Error::new(io::ErrorKind::WouldBlock, "ipc would block"),
+        IpcError::Io(e) => e,
+        other => io::Error::other(other.to_string()),
+    }
 }
 
-#[cfg(unix)]
+fn is_pipe_busy(err: &IpcError) -> bool {
+    match err {
+        IpcError::Io(e) => e.raw_os_error() == Some(231),
+        IpcError::InvalidState(msg) => msg.to_ascii_lowercase().contains("busy"),
+        _ => false,
+    }
+}
+
+fn connect_endpoint_with_retry(path: &str) -> io::Result<LocalSocketStream> {
+    const MAX_ATTEMPTS: usize = 10;
+    for attempt in 0..MAX_ATTEMPTS {
+        match LocalSocketStream::connect(path) {
+            Ok(stream) => return Ok(stream),
+            Err(err) if is_pipe_busy(&err) && attempt + 1 < MAX_ATTEMPTS => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(err) => return Err(map_ipc_error(err)),
+        }
+    }
+    unreachable!()
+}
+
 fn write_endpoint(path: &str, msg: &WireMessage) -> io::Result<()> {
-    use std::os::unix::net::UnixStream;
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = connect_endpoint_with_retry(path)?;
     serde_json::to_writer(&mut stream, msg)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     stream.write_all(b"\n")?;
@@ -1129,5 +1163,130 @@ mod tests {
             .unwrap();
         assert_eq!(outcome, EmitOutcome::Disabled);
         assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ipckit_local_socket_roundtrip_delivers_jsonl_wire_messages() {
+        use std::io::{BufRead, BufReader};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        #[cfg(windows)]
+        let endpoint = format!(
+            r"\\.\pipe\guidekit-ipckit-test-{}-{nonce}",
+            std::process::id()
+        );
+        #[cfg(not(windows))]
+        let endpoint = format!(
+            "/tmp/guidekit-ipckit-test-{}-{nonce}.sock",
+            std::process::id()
+        );
+
+        let listener = bind_listener(&endpoint).expect("bind ipckit listener");
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (msg_tx, msg_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            let mut readers = Vec::new();
+            for _ in 0..3 {
+                let stream = listener.accept().expect("accept client");
+                let tx = msg_tx.clone();
+                readers.push(std::thread::spawn(move || {
+                    let reader = BufReader::new(stream);
+                    for line in reader.lines() {
+                        let line = line.expect("read line");
+                        if !line.trim().is_empty() {
+                            let msg = serde_json::from_str::<WireMessage>(&line).expect("json");
+                            tx.send(msg).expect("send msg");
+                        }
+                    }
+                }));
+            }
+            for r in readers {
+                r.join().expect("reader thread");
+            }
+        });
+        ready_rx.recv().expect("server thread started");
+        // Allow Windows NPFS to finish registering the initial `CreateNamedPipeW` instance.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        let mut client = GuideKitClient::with_transport(
+            "ipckit-demo",
+            surface("viewport", 1280.0, 720.0, Theme::Dark, true),
+            Transport::Endpoint(endpoint),
+        );
+        client.set_best_effort(false);
+
+        let marks = SceneBuilder::new()
+            .marquee_rect(
+                "m1",
+                Bounds {
+                    x: 40.0,
+                    y: 40.0,
+                    width: 200.0,
+                    height: 120.0,
+                },
+                Some("IPCKIT".into()),
+                0.2,
+            )
+            .build();
+        let (_, out1) = client
+            .show(marks, CoordinateSpace::Surface, None, Some("Live".into()))
+            .expect("show over ipckit");
+        assert_eq!(out1, EmitOutcome::Sent);
+        assert_eq!(client.bind_pid(4321).expect("bind_pid"), EmitOutcome::Sent);
+        assert_eq!(
+            client.clear(CancelReason::Stop).expect("clear"),
+            EmitOutcome::Sent
+        );
+
+        server.join().expect("server thread");
+        let received: Vec<WireMessage> = (0..3)
+            .map(|_| {
+                msg_rx
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .expect("received message")
+            })
+            .collect();
+        assert_eq!(received.len(), 3);
+        assert!(received
+            .iter()
+            .any(|m| matches!(m, WireMessage::Frame { .. })));
+        assert!(received.iter().any(|m| matches!(
+            m,
+            WireMessage::BindTarget {
+                pid: Some(4321),
+                ..
+            }
+        )));
+        assert!(received.iter().any(|m| matches!(
+            m,
+            WireMessage::Clear {
+                reason: CancelReason::Stop,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn ipckit_missing_daemon_returns_no_daemon_in_best_effort_mode() {
+        #[cfg(windows)]
+        let missing = format!(r"\\.\pipe\guidekit-nonexistent-{}", std::process::id());
+        #[cfg(not(windows))]
+        let missing = format!("/tmp/guidekit-nonexistent-{}.sock", std::process::id());
+
+        let mut client = GuideKitClient::with_transport(
+            "missing",
+            surface("viewport", 640.0, 360.0, Theme::Light, false),
+            Transport::Endpoint(missing),
+        );
+        let out = client.clear(CancelReason::Stop).expect("best-effort");
+        assert_eq!(out, EmitOutcome::NoDaemon);
+
+        client.set_best_effort(false);
+        assert!(client.clear(CancelReason::Stop).is_err());
     }
 }

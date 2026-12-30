@@ -4666,65 +4666,32 @@ mod win {
     }
 
     pub fn spawn_named_pipe_listener(pipe_name: String, tx: std::sync::mpsc::Sender<String>) {
-        use windows::Win32::Storage::FileSystem::{ReadFile, PIPE_ACCESS_INBOUND};
-        use windows::Win32::System::Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-            PIPE_TYPE_BYTE, PIPE_WAIT,
-        };
+        use std::io::{BufRead, BufReader};
         std::thread::spawn(move || {
-            let wide = HSTRING::from(pipe_name);
-            loop {
-                let handle = unsafe {
-                    CreateNamedPipeW(
-                        &wide,
-                        PIPE_ACCESS_INBOUND,
-                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                        8,
-                        65536,
-                        65536,
-                        0,
-                        None,
-                    )
-                };
-                if handle.is_invalid() {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+            let listener = loop {
+                match ipckit::LocalSocketListener::bind(&pipe_name) {
+                    Ok(l) => break l,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                }
+            };
+            for conn in listener.incoming() {
+                let Ok(stream) = conn else {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
                     continue;
-                }
-                let connected = unsafe { ConnectNamedPipe(handle, None) };
-                if connected.is_ok()
-                    || windows::core::Error::from_win32().code().0 as u32 == 0x8007_0217
-                {
-                    let mut buf = [0u8; 4096];
-                    let mut pending = String::new();
-                    loop {
-                        let mut read = 0u32;
-                        let ok = unsafe { ReadFile(handle, Some(&mut buf), Some(&mut read), None) };
-                        if ok.is_err() || read == 0 {
+                };
+                let client_tx = tx.clone();
+                std::thread::spawn(move || {
+                    let reader = BufReader::new(stream);
+                    for line in reader.lines() {
+                        let Ok(raw) = line else {
                             break;
-                        }
-                        pending.push_str(&String::from_utf8_lossy(&buf[..read as usize]));
-                        while let Some(pos) = pending.find('\n') {
-                            let line = pending[..pos].trim().to_string();
-                            pending.drain(..=pos);
-                            if !line.is_empty() && tx.send(line).is_err() {
-                                unsafe {
-                                    let _ = DisconnectNamedPipe(handle);
-                                    let _ = windows::Win32::Foundation::CloseHandle(handle);
-                                }
-                                return;
-                            }
+                        };
+                        let trimmed = raw.trim();
+                        if !trimmed.is_empty() && client_tx.send(trimmed.to_string()).is_err() {
+                            return;
                         }
                     }
-                    if !pending.trim().is_empty() {
-                        let _ = tx.send(pending.trim().to_string());
-                    }
-                    unsafe {
-                        let _ = DisconnectNamedPipe(handle);
-                    }
-                }
-                unsafe {
-                    let _ = windows::Win32::Foundation::CloseHandle(handle);
-                }
+                });
             }
         });
     }

@@ -12,7 +12,9 @@ guidekit::render_frame_at(&frame, elapsed_s, dpr, &mut buf);
 buf.composite_onto_unpremul_rgba(dst_rgba_pixels, width, height);
 ```
 
-## 2. Sync Rust IPC Client (`guidekit-client`)
+## 2. Sync Rust IPC Client (`guidekit-client`, backed by `ipckit`)
+
+Uses `ipckit::LocalSocketStream` / `ipckit::LocalSocketListener` (zero Tokio runtime) so `guidekit-client`, `guidekit-overlay`, `dcc-buddy`, `dcc-cua`, and `dcc-skydive` share one cross-platform IPC transport:
 
 ```rust
 use guidekit_client::{GuideKitClient, SceneBuilder, surface};

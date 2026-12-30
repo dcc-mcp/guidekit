@@ -10,6 +10,7 @@ from .client import (
     Surface,
     WindowFollowOptions,
     is_globally_disabled,
+    uses_ipckit,
 )
 from .marks import (
     arc,
@@ -51,6 +52,7 @@ __all__ = [
     "Surface",
     "WindowFollowOptions",
     "is_globally_disabled",
+    "uses_ipckit",
     "circle",
     "arrow",
     "underline",

@@ -1,4 +1,4 @@
-"""Zero-dependency Python client for GuideKit CLI evaluation and GPU overlay IPC."""
+"""Python client for GuideKit CLI evaluation and `ipckit`-backed GPU overlay IPC."""
 
 from __future__ import annotations
 
@@ -14,10 +14,20 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
+try:
+    import ipckit as _ipckit  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - optional in bare embedded DCC Python
+    _ipckit = None
+
 AGENT_MARK_PROTOCOL = "guidekit.agent-mark.v1"
 TOOL_CALL_PROTOCOL = "guidekit.tool-call.v1"
 DEFAULT_WINDOWS_PIPE = r"\\.\pipe\guidekit-v1"
 DCC_BUDDY_WINDOWS_PIPE = r"\\.\pipe\dcc-buddy-v1"
+
+
+def uses_ipckit() -> bool:
+    """Return True when the shared `ipckit` LocalSocketStream backend is active."""
+    return _ipckit is not None and hasattr(_ipckit, "LocalSocketStream")
 
 
 class EmitOutcome(str, Enum):
@@ -378,7 +388,11 @@ class GuideKitClient:
             return EmitOutcome.SENT
         payload = (json.dumps(msg, separators=(",", ":")) + "\n").encode("utf-8")
         try:
-            if sys.platform == "win32":
+            if _ipckit is not None and hasattr(_ipckit, "LocalSocketStream"):
+                stream = _ipckit.LocalSocketStream.connect(self.endpoint)
+                stream.write_all(payload)
+                stream.flush()
+            elif sys.platform == "win32":
                 with open(self.endpoint, "wb") as pipe:
                     pipe.write(payload)
                     pipe.flush()

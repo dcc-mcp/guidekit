@@ -10,7 +10,10 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "DCC-MCP" }]
-keywords = ["guidekit", "dcc-mcp", "overlay", "annotations", "blender", "maya", "houdini"]
+keywords = ["guidekit", "dcc-mcp", "overlay", "annotations", "blender", "maya", "houdini", "ipckit"]
+
+[project.optional-dependencies]
+ipc = ["ipckit>=0.1.12"]
 
 [tool.setuptools.packages.find]
 where = ["."]

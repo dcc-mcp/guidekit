@@ -1,7 +1,11 @@
 # GuideKit Python SDK
 
-Zero-dependency pure-Python SDK designed for embedded DCC Python runtimes
-(Blender, Maya, Houdini, Nuke, 3ds Max) and desktop agent orchestrators.
+Thin Python SDK designed for embedded DCC Python runtimes (Blender, Maya,
+Houdini, Nuke, 3ds Max) and desktop agent orchestrators.
+
+Uses [`ipckit`](https://github.com/loonghao/ipckit) (`ipckit.LocalSocketStream`)
+when installed (`pip install "guidekit[ipc]"`), with a built-in stdlib Named
+Pipe / Unix socket fallback for bare embedded DCC Python interpreters.
 
 ```python
 from guidekit import GuideKitClient, Surface, marquee_rect, felt_pen, chisel_highlighter
