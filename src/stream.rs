@@ -1,7 +1,9 @@
 //! Ordered, incremental ink. One transport instance owns one surface.
 //! The host owns pixels. Keep two distinct samples across packet boundaries.
 use crate::agent::{normalize_point, CoordinateSpace};
-use crate::presentation::{validate_surface, Bounds, Point, Surface};
+use crate::ink::InkSample;
+use crate::physics::{smoothstep, InkDab, RasterInkPen};
+use crate::presentation::{validate_surface, Bounds, BrushWidthModel, Point, Surface};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::io::{self, BufRead, Read, Write};
@@ -11,6 +13,22 @@ pub const MAX_EVENT_BYTES: usize = 65536;
 pub const MAX_POINTS: usize = 256;
 pub const MAX_SWEEPS: usize = 128;
 const MAX_SEQ: u64 = (1 << 53) - 1;
+
+/// Tool slots for real-time ink streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InkTool {
+    #[default]
+    Pen,
+    Pen2,
+    Pen3,
+    Pen4,
+    Pen5,
+    Pen6,
+    Pen7,
+    Eraser,
+    MarkerBg,
+}
 
 fn opaque_rgb(color: &str) -> bool {
     color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -150,15 +168,33 @@ pub enum InkCommand {
         width: f32,
         color: String,
         points: Vec<Point>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<InkTool>,
+        #[serde(default, skip_serializing_if = "is_fixed_model")]
+        width_model: BrushWidthModel,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dt_ms: Option<f32>,
     },
     Append {
         id: String,
         points: Vec<Point>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dt_ms: Option<f32>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        lift_off: bool,
     },
     End {
         id: String,
     },
     Cancel {
+        id: String,
+    },
+    /// Abort an active stroke because the user took over the pointer.
+    Interrupt {
         id: String,
     },
     Panel {
@@ -195,6 +231,14 @@ pub enum InkCommand {
     Clear {},
 }
 
+fn is_fixed_model(model: &BrushWidthModel) -> bool {
+    *model == BrushWidthModel::Fixed
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Serialize)]
 pub struct InkDelta {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,6 +247,86 @@ pub struct InkDelta {
     pub event: InkEvent,
     /// Each cubic has a start, two controls and an end, in surface units.
     pub cubics: Vec<[Point; 4]>,
+    /// Physical `RasterInkPen` dabs emitted when `width_model` is `physical_nib`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dabs: Vec<InkDab>,
+    /// Pressure samples along the smoothed curve for `physical_nib` strokes.
+    /// Hosts fill the outline `p ± n * w / 2` and may replay it by `t`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ink: Vec<InkSample>,
+    /// True when an active stroke was aborted by user takeover (`op: "interrupt"`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub interrupted: bool,
+}
+
+/// Flatten this packet's causal cubics so the pen follows the smooth curve
+/// instead of the sparse input chords. Falls back to the raw points.
+fn flatten(cubics: &[[Point; 4]], points: &[Point]) -> Vec<Point> {
+    if cubics.is_empty() {
+        return points.to_vec();
+    }
+    let mut out = Vec::new();
+    for c in cubics {
+        let chord =
+            (f64::from(c[3].x) - f64::from(c[0].x)).hypot(f64::from(c[3].y) - f64::from(c[0].y));
+        let steps = ((chord / 2.5).ceil() as usize).clamp(1, 64);
+        for k in 1..=steps {
+            let u = k as f32 / steps as f32;
+            let v = 1.0 - u;
+            let (a, b, c2, d) = (v * v * v, 3.0 * v * v * u, 3.0 * v * u * u, u * u * u);
+            out.push(Point {
+                x: a * c[0].x + b * c[1].x + c2 * c[2].x + d * c[3].x,
+                y: a * c[0].y + b * c[1].y + c2 * c[2].y + d * c[3].y,
+            });
+        }
+    }
+    out
+}
+
+/// Converts live pen dabs into timed pressure samples with a pen-down taper.
+#[derive(Debug, Clone)]
+struct StrokeClock {
+    t: f64,
+    dist: f64,
+    last: Option<(f64, f64)>,
+    entry: f64,
+}
+
+impl StrokeClock {
+    fn new(width: f64, scale: f64) -> Self {
+        Self {
+            t: 0.0,
+            dist: 0.0,
+            last: None,
+            entry: (1.6 * width).max(3.0 * scale),
+        }
+    }
+
+    fn samples(&mut self, dabs: &[InkDab], dt: f64) -> Vec<InkSample> {
+        let n = dabs.len().max(1) as f64;
+        let t0 = self.t;
+        self.t += dt;
+        dabs.iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let p = (f64::from(d.x), f64::from(d.y));
+                if let Some(q) = self.last {
+                    self.dist += (p.0 - q.0).hypot(p.1 - q.1);
+                }
+                self.last = Some(p);
+                // A dab radius is 1.4x the nib radius; the nominal nib is a quarter width
+                // at full pressure, so ~2.86 r recovers the requested stroke width.
+                let entry = 0.3 + 0.7 * smoothstep(self.dist / self.entry);
+                InkSample {
+                    x: d.x,
+                    y: d.y,
+                    w: ((f64::from(d.radius) * 2.86 * entry).max(0.2) * 100.0).round() as f32
+                        / 100.0,
+                    t: ((t0 + dt * (i as f64 + 1.0) / n) * 1000.0).round() as f32 / 1000.0,
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -211,6 +335,7 @@ pub struct InkStream {
     surface: Option<(Surface, CoordinateSpace)>,
     active: Option<String>,
     history: Option<(Point, Point)>,
+    pen: Option<(RasterInkPen, f64, StrokeClock)>,
     board: Option<Board>,
     interval_ms: u32,
     instant: bool,
@@ -231,6 +356,9 @@ impl InkStream {
             return Err("open a surface first".into());
         }
         let mut cubics = Vec::new();
+        let mut dabs = Vec::new();
+        let mut ink = Vec::new();
+        let mut interrupted = false;
         let mut selection = None;
         if self.board.is_some() && !matches!(event.command, Resize { .. } | Clear {}) {
             return Err("resize or clear the current selection first".into());
@@ -320,6 +448,9 @@ impl InkStream {
                     return Err("invalid protocol or already open".into());
                 }
                 validate_surface(surface)?;
+                if *coordinate_space == CoordinateSpace::PicturePx {
+                    return Err("picture_px is not supported by guidekit.ink.v1".into());
+                }
                 let r = surface.clip;
                 if r.width <= 0.0
                     || r.height <= 0.0
@@ -336,6 +467,11 @@ impl InkStream {
                 width,
                 color,
                 points,
+                width_model,
+                seed,
+                speed,
+                dt_ms,
+                ..
             } => {
                 if self.active.is_some() || !crate::key(id) {
                     return Err("stroke already active or invalid id".into());
@@ -343,18 +479,65 @@ impl InkStream {
                 if !width.is_finite() || *width <= 0.0 || *width > 256.0 || !opaque_rgb(color) {
                     return Err("expected width in (0,256] and opaque #RRGGBB".into());
                 }
+                if speed.is_some_and(|s| !s.is_finite() || !(1.0..=10_000.0).contains(&s))
+                    || dt_ms.is_some_and(|d| !d.is_finite() || !(0.5..=5000.0).contains(&d))
+                {
+                    return Err("invalid ink speed or dt_ms".into());
+                }
                 self.map(points)?;
                 self.active = Some(id.clone());
                 self.extend(points, &mut cubics);
+                if *width_model == BrushWidthModel::PhysicalNib {
+                    let scale =
+                        f64::from(self.surface.as_ref().map(|(s, _)| s.scale).unwrap_or(1.0));
+                    let pen_seed = seed.map(u64::from).unwrap_or_else(|| {
+                        id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |acc, b| {
+                            (acc ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                        })
+                    });
+                    let mut pen = RasterInkPen::new(points[0], f64::from(*width), pen_seed);
+                    let dt = f64::from(dt_ms.unwrap_or(16.666_666)) / 1000.0;
+                    let norm_scale = scale.max(1.0) * 1800.0;
+                    let path = flatten(&cubics, points);
+                    let step = pen.step(&path, dt, norm_scale, 0.0, false);
+                    let mut clock = StrokeClock::new(f64::from(*width), scale);
+                    ink.extend(clock.samples(&step, dt));
+                    dabs.extend(step);
+                    self.pen = Some((pen, norm_scale, clock));
+                } else {
+                    self.pen = None;
+                }
             }
-            Append { id, points } => {
+            Append {
+                id,
+                points,
+                dt_ms,
+                lift_off,
+            } => {
                 self.require_active(id)?;
+                if dt_ms.is_some_and(|d| !d.is_finite() || !(0.5..=5000.0).contains(&d)) {
+                    return Err("invalid ink dt_ms".into());
+                }
                 self.map(points)?;
                 self.extend(points, &mut cubics);
+                if let Some((pen, norm_scale, clock)) = self.pen.as_mut() {
+                    let dt = f64::from(dt_ms.unwrap_or(16.666_666)) / 1000.0;
+                    let path = flatten(&cubics, points);
+                    let step = pen.step(&path, dt, *norm_scale, 0.0, *lift_off);
+                    ink.extend(clock.samples(&step, dt));
+                    dabs.extend(step);
+                }
             }
             End { id } | Cancel { id } => {
                 self.require_active(id)?;
                 self.active = None;
+                self.pen = None;
+            }
+            Interrupt { id } => {
+                self.require_active(id)?;
+                self.active = None;
+                self.pen = None;
+                interrupted = true;
             }
             Paint { strokes } => {
                 if self.active.is_some() || !(1..=MAX_SWEEPS).contains(&strokes.len()) {
@@ -384,6 +567,7 @@ impl InkStream {
             }
             Clear {} => {
                 self.active = None;
+                self.pen = None;
                 self.board = None;
                 self.interval_ms = 0;
                 self.instant = false;
@@ -391,6 +575,7 @@ impl InkStream {
         }
         if self.active.is_none() {
             self.history = None;
+            self.pen = None;
         }
         if let Some(s) = selection.as_mut() {
             s.interval_ms = self.interval_ms;
@@ -400,6 +585,9 @@ impl InkStream {
         Ok(InkDelta {
             event,
             cubics,
+            dabs,
+            ink,
+            interrupted,
             selection,
         })
     }
@@ -477,14 +665,22 @@ impl InkStream {
         };
         let seq = event.seq;
         match self.apply(event) {
-            Ok(delta) => {
-                let mut response = json!(delta);
-                response["status"] = json!("ok");
-                response.to_string()
-            }
+            Ok(delta) => serde_json::to_string(&OkDelta {
+                status: "ok",
+                delta: &delta,
+            })
+            .unwrap_or_else(|_| self.error(Some(seq), "unserializable delta")),
             Err(e) => self.error(Some(seq), &e),
         }
     }
+}
+
+/// Single-pass success envelope; avoids building a `serde_json::Value` tree.
+#[derive(Serialize)]
+struct OkDelta<'a> {
+    status: &'static str,
+    #[serde(flatten)]
+    delta: &'a InkDelta,
 }
 
 /// Read bounded lines and flush each result without waiting for EOF.

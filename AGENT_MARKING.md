@@ -12,6 +12,8 @@ guidekit capabilities
 
 The same data is available from Rust with `guidekit::agent_capabilities_json()`.
 
+Every mark kind, field, range and default is defined once in `guidekit::MARKS`. `guidekit schema` prints the JSON Schema of a complete request, and `guidekit tools` prints model-ready tool definitions. See [Agent tools](AGENT_TOOLS.md).
+
 **Agent Mark semantics.** Inspect `entrypoints.mark` and `generation.applies_to`. At current 5, showing 5 is stale, while clearing 4 removes the marks and reserves 6. The original nested `render` API and ordered `stream` messages have [different replay rules](README.md#choose-a-rendering-contract).
 
 ## Agent command
@@ -71,6 +73,26 @@ The default `coordinate_space` is `surface`. Points and the clip already share o
 ```
 
 `text` provides typed content for the overlay. It does not type into the active application. `font: "handwriting"` selects the same handwriting font stack used by anchored notes. `brush` provides a screen-space stroke and is suitable for circles, arrows, underlines and freehand emphasis when the agent has already chosen the points.
+
+## Computer-use marks
+
+Three kinds describe what a computer-use agent is doing. None of them moves the real cursor or sends input.
+
+| Kind | Location | Rendered fields |
+| --- | --- | --- |
+| `pointer` | exactly one of `anchor` or `position` | `position`, `state` (`hover`, `press`, `drag`), `button`, `angle`, `label`, `motion`, `settle_ms` |
+| `ripple` | exactly one of `anchor` or `position` | `center`, `radius` (default 24 × scale), `duration_ms` (default 450), `animated`, `color` |
+| `spotlight` | `anchor` | `hole`, `radius`, `dim` (0.05–0.9, default 0.3) |
+
+A frame holds at most one spotlight. GuideKit always moves it to `items[0]` so the scrim sits under every other mark. A spotlight whose window lies completely outside the clip is dropped rather than darkening the whole surface.
+
+`motion` declares how the host animates a pointer from its previous position. GuideKit never runs a clock. The kinds are `spring` (`response` seconds, `damping` fraction), `critical` (`omega`), `linear` (`speed` in logical pixels per second) and `instant`. The default spring has response 0.34 s and damping 0.74, which settles to within 0.1 % in 505 ms. `settle_ms` reports that bound when it does not depend on distance. `reduced_motion` forces `instant` and static ripples.
+
+## Screenshot pixels and capture
+
+Models usually answer in pixels of the screenshot they saw. With `coordinate_space: "picture_px"` and `picture: {"width": 1280, "height": 720}`, screen-scope points map as `clip.origin + point * clip.size / picture.size`. Points must lie inside the picture. Target rectangles stay in surface coordinates. The ink stream rejects `picture_px`.
+
+`capture: "exclude"` asks the host to keep the overlay out of the agent's own screen observations, for example with `WDA_EXCLUDEFROMCAPTURE`. `"include"` lets the agent see its marks to check them. The value is echoed on the frame. When it is omitted, the host decides.
 
 ## Clear marks
 

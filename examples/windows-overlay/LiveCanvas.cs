@@ -26,6 +26,7 @@ internal sealed class LiveCanvas : IDisposable {
     internal bool Typing { get { return typing.IsRunning; } }
     Color color;
     float width;
+    string tool;
     internal long Strokes {get;private set;}
     internal int Runs {get;private set;}
     internal object Lettering {get;private set;}
@@ -255,6 +256,7 @@ internal sealed class LiveCanvas : IDisposable {
                 affected=Rectangle.Empty;
                 return true;
             case "cancel":
+            case "interrupt":
                 pixels.Transfer(affected,committed,true);
                 if (Strokes==0 && Runs==0) overlay.Dispose();
                 else Flush(affected,d.seq.Value);
@@ -271,7 +273,8 @@ internal sealed class LiveCanvas : IDisposable {
                 return false;
             case "begin":
                 Active=true;
-                color=Ink.ColorOf(d.color);
+                tool=d.tool;
+                color=Ink.ColorOf(d.color,d.tool=="marker_bg" ? 0.36 : 1.0);
                 width=d.width*ratio;
                 break;
             case "append": break;
@@ -284,21 +287,44 @@ internal sealed class LiveCanvas : IDisposable {
         using(var pen=new Pen(color,width)) {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.PageUnit=GraphicsUnit.Pixel;
+            if (tool=="eraser") g.CompositingMode=CompositingMode.SourceCopy;
             pen.StartCap=pen.EndCap=LineCap.Round;
-            if (d.op=="begin") {
-                var p=Map(d.points[0]);
-                Expand(ref dirty,p,radius);
-                using(var brush=new SolidBrush(color))
-                    g.FillEllipse(brush,p.X-width/2,p.Y-width/2,width,width);
-            }
-            foreach(var packet in batch) {
-                Count+=packet.points.Length;
-                foreach(var curve in packet.cubics) {
-                    var a=Map(curve[0]); var c1=Map(curve[1]);
-                    var c2=Map(curve[2]); var b=Map(curve[3]);
-                    Expand(ref dirty,a,radius); Expand(ref dirty,c1,radius);
-                    Expand(ref dirty,c2,radius); Expand(ref dirty,b,radius);
-                    g.DrawBezier(pen,a,c1,c2,b);
+            bool hasDabs=false;
+            foreach(var packet in batch)
+                if (packet.dabs!=null && packet.dabs.Length>0) { hasDabs=true; break; }
+            if (hasDabs) {
+                foreach(var packet in batch) {
+                    if (packet.points!=null) Count+=packet.points.Length;
+                    if (packet.dabs==null) continue;
+                    foreach(var dab in packet.dabs) {
+                        var pt=Map(new PointF(dab.x,dab.y));
+                        float r=Math.Max(0.5f,dab.radius*ratio);
+                        Expand(ref dirty,pt,(int)Math.Ceiling(r)+3);
+                        var c=tool=="eraser"
+                            ? Color.FromArgb(0,0,0,0)
+                            : Color.FromArgb((int)Math.Round(color.A*Math.Max(0,Math.Min(1,dab.opacity))),color.R,color.G,color.B);
+                        using(var dot=new SolidBrush(c))
+                            g.FillEllipse(dot,pt.X-r,pt.Y-r,2*r,2*r);
+                    }
+                }
+            } else {
+                if (d.op=="begin" && d.points!=null && d.points.Length>0) {
+                    var p=Map(d.points[0]);
+                    Expand(ref dirty,p,radius);
+                    using(var brush=new SolidBrush(tool=="eraser" ? Color.FromArgb(0,0,0,0) : color))
+                        g.FillEllipse(brush,p.X-width/2,p.Y-width/2,width,width);
+                }
+                foreach(var packet in batch) {
+                    if (packet.points!=null) Count+=packet.points.Length;
+                    if (packet.cubics==null) continue;
+                    foreach(var curve in packet.cubics) {
+                        var a=Map(curve[0]); var c1=Map(curve[1]);
+                        var c2=Map(curve[2]); var b=Map(curve[3]);
+                        Expand(ref dirty,a,radius); Expand(ref dirty,c1,radius);
+                        Expand(ref dirty,c2,radius); Expand(ref dirty,b,radius);
+                        if (tool=="eraser") pen.Color=Color.FromArgb(0,0,0,0);
+                        g.DrawBezier(pen,a,c1,c2,b);
+                    }
                 }
             }
         }

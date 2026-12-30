@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GuideKit 1:1 Skydive Overlay Showcase</title>
+<style>
+  :root { color-scheme: dark; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #0a0c12; color: #e5e7eb; display: flex; gap: 16px; padding: 16px; }
+  #stage { position: relative; width: 1280px; height: 720px; flex: none; border-radius: 12px; overflow: hidden; background: #161922; box-shadow: 0 20px 60px rgba(0,0,0,.55); border: 1px solid #262c3b; }
+  .app { position: absolute; inset: 0; }
+  .menubar { height: 56px; background: #1f2330; display: flex; align-items: center; gap: 8px; padding: 0 24px; border-bottom: 1px solid #2c3242; }
+  .menu { width: 84px; height: 28px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; font-weight: 500; color: #cbd5e1; }
+  .menu:first-child { background: #2b3244; color: #f8fafc; }
+  .badge { margin-left: auto; font-size: 11px; letter-spacing: .04em; color: #94a3b8; background: rgba(96,205,255,.1); border: 1px solid rgba(96,205,255,.25); padding: 4px 10px; border-radius: 999px; }
+  .canvas-area { position: absolute; left: 40px; top: 96px; width: 360px; height: 460px; border-radius: 10px;
+    background: radial-gradient(circle at 30% 25%, #60a5fa 0%, #6366f1 42%, #9333ea 76%, #1e1b4b 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.2); }
+  .canvas-meta { position: absolute; left: 16px; bottom: 14px; font-size: 11px; color: rgba(255,255,255,.78); background: rgba(10,12,18,.48); padding: 4px 10px; border-radius: 999px; backdrop-filter: blur(8px); }
+  .dialog { position: absolute; left: 440px; top: 200px; width: 396px; height: 220px; background: #202533; border-radius: 14px; border: 1px solid #32394c; box-shadow: 0 14px 34px rgba(0,0,0,.35); }
+  .dialog h3 { margin: 20px 26px 8px; font-weight: 600; font-size: 15px; color: #f1f5f9; }
+  .dialog p { margin: 0 26px; font-size: 12px; color: #94a3b8; }
+  .opt { position: absolute; left: 30px; width: 150px; height: 40px; border-radius: 9px; background: #2b3244; border: 1px solid #3b445b; display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #e2e8f0; }
+  .opt.selected { border-color: rgba(52,199,89,.6); background: rgba(52,199,89,.12); }
+  .composer { position: absolute; left: 340px; top: 634px; width: 600px; height: 68px; border-radius: 18px;
+    background: rgba(34, 38, 49, .92); border: 1px solid rgba(255,255,255,.12); display: flex; align-items: center; padding: 0 18px; gap: 12px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.4); }
+  .composer-dot { width: 10px; height: 10px; border-radius: 50%; background: #60cdff; box-shadow: 0 0 12px rgba(96,205,255,.7); }
+  .composer-text { font-size: 13px; color: #94a3b8; }
+  .composer-tag { margin-left: auto; font-size: 11px; color: #cbd5e1; background: rgba(255,255,255,.07); padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.1); }
+  .export { position: absolute; left: 1060px; top: 636px; width: 176px; height: 48px; border-radius: 11px; background: linear-gradient(180deg, #3b82f6, #2563eb); display: grid; place-items: center; font-weight: 600; font-size: 14px; color: #fff; box-shadow: 0 6px 18px rgba(37,99,235,.4); }
+  canvas { position: absolute; inset: 0; pointer-events: none; }
+  #panel { width: 320px; flex: none; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+  #panel h2 { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #94a3b8; margin: 4px 0 0; display: flex; justify-content: space-between; align-items: center; }
+  #tool-pill { font-size: 10px; padding: 2px 8px; border-radius: 999px; background: rgba(96,205,255,.14); color: #60cdff; border: 1px solid rgba(96,205,255,.28); text-transform: none; letter-spacing: 0; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; background: #121620; border: 1px solid #242b3a; border-radius: 9px; padding: 10px; font: 11px/1.42 "Cascadia Mono", Consolas, monospace; color: #cbd5e1; }
+  #call { max-height: 410px; overflow: hidden; }
+  #status.ok { color: #86efac; } #status.err { color: #fca5a5; }
+  #metrics { font-size: 11px; color: #93c5fd; }
+  #caption { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: rgba(15,18,26,.86); border: 1px solid rgba(255,255,255,.12); padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 500; color: #f8fafc; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="app">
+    <div class="menubar">
+      <div class="menu">File</div><div class="menu">Edit</div><div class="menu">View</div>
+      <div class="badge">guidekit.tool-call.v1 · 1:1 Skydive Engine</div>
+    </div>
+    <div class="canvas-area">
+      <div class="canvas-meta">Viewport · 1280×720 · Physical Nib Layer</div>
+    </div>
+    <div class="dialog">
+      <h3>Export Asset</h3>
+      <p>Choose output format and inspect active layers</p>
+      <div class="opt selected" style="top:100px">PNG (Lossless)</div>
+      <div class="opt" style="top:100px;left:208px">JPEG</div>
+    </div>
+    <div class="composer">
+      <div class="composer-dot"></div>
+      <div class="composer-text">Composer Bar (registered host obstacle)</div>
+      <div class="composer-tag">obstacle · 12 px gap</div>
+    </div>
+    <div class="export">Export</div>
+  </div>
+  <canvas id="ink" width="1280" height="720"></canvas>
+  <div id="caption"></div>
+</div>
+<div id="panel">
+  <h2>Model tool call <span id="tool-pill">guidekit_mark_show</span></h2>
+  <pre id="call"></pre>
+  <h2>GuideKit report</h2>
+  <pre id="status"></pre>
+  <h2>1:1 Skydive Physics</h2>
+  <pre id="metrics"></pre>
+</div>
+<script src="frames.js"></script>
+<script>
+// 1:1 Skydive host renderer mirroring src/physics.rs:
+// - Analytic 2D spring (0.34 s / 0.74) with C1 velocity carry on retarget
+// - Logarithmic pointer timing 600*ln(1+d/100)/ln(7) + omega=7 critically-damped easing
+// - Tapered 1 ms cursor trail (exp(-arc/38), 1-s^2, base radius 4.8668) + velocity smear (0.13*tanh)
+// - Press scale (1 - 0.125*p)*1.04 (22 ms in / 105 ms out) + 400 ms TapBurst
+// - Half-cycle spring-pop (0.72 -> 1.0) for frosted platters + PlatterPlacement avoidance
+// - Hand-drawn pressure ink[] strokes ({x,y,w,t}) replayed by pen time
+const data = window.GUIDEKIT_FRAMES;
+const ctx = document.getElementById("ink").getContext("2d");
+const $ = (id) => document.getElementById(id);
+
+let frame = null, appliedAt = 0;
+const cursor = {
+  from: { x: 640, y: 360 }, to: null, start: 0, mode: "logarithmic",
+  duration: 0.16, omega: 7, pressAt: null, releaseAt: null, state: "hover",
+  spring: { start: 0, target: { x: 640, y: 360 }, offset: { x: 0, y: 0 }, vel: { x: 0, y: 0 }, response: 0.34, damping: 0.74 },
+};
+const tapBursts = [];
+const platterSprings = new Map();
+
+function smoothstep(u) {
+  const c = Math.max(0, Math.min(1, u));
+  return c * c * (3 - 2 * c);
+}
+
+// Pressure ink: fill the variable-width outline p ± n·w/2 of each {x,y,w,t} stroke, replayed by pen time t.
+function drawInk(strokes, color, opacity, ageSec) {
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.fillStyle = color || "#ff9f0a";
+  for (const s of strokes) {
+    if (!s.length || s[0].t > ageSec) continue;
+    let n = s.length;
+    while (n > 1 && s[n - 1].t > ageSec) n--;
+    const pts = s.slice(0, n);
+    if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, pts[0].w / 2, 0, Math.PI * 2); ctx.fill(); continue; }
+    const left = [], right = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      let dx = b.x - a.x, dy = b.y - a.y; const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+      const h = pts[i].w / 2;
+      left.push([pts[i].x - dy * h, pts[i].y + dx * h]); right.push([pts[i].x + dy * h, pts[i].y - dx * h]);
+    }
+    ctx.beginPath(); ctx.moveTo(left[0][0], left[0][1]);
+    for (const p of left) ctx.lineTo(p[0], p[1]);
+    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+    ctx.closePath(); ctx.fill("nonzero");
+    for (const p of [pts[0], pts[pts.length - 1]]) { ctx.beginPath(); ctx.arc(p.x, p.y, p.w / 2, 0, Math.PI * 2); ctx.fill(); }
+  }
+  ctx.restore();
+}
+
+// Critically damped ease (omega = 7)
+function criticalEase(u, omega = 7) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const num = 1 - (1 + omega * u) * Math.exp(-omega * u);
+  const den = 1 - (1 + omega) * Math.exp(-omega);
+  return Math.max(0, Math.min(1, num / den));
+}
+
+// Effective logarithmic pointer distance & preset timing
+function pointerDuration(dist, preset) {
+  if (preset === "fast") return 0;
+  const rate = preset === "deliberate" ? 2600 : 5200;
+  const dEff = 600 * Math.log(1 + dist / 100) / Math.log(7);
+  return dEff / rate;
+}
+
+// Half-cycle spring pop scale (0.72 -> 1.0)
+function springPopScale(u) {
+  if (u <= 0) return 0.72;
+  const w = u >= 1 ? 1 : (1.4 * u <= 1.2 ? (1.4 * u) / 1.5 : 1.4 * u - 0.4);
+  const a = 2.2, pi = Math.PI;
+  const pop = (1 - Math.exp(-a * w) * (Math.cos(pi * w) + (a / pi) * Math.sin(pi * w))) / (1 + Math.exp(-a));
+  return 0.72 + 0.28 * pop;
+}
+
+// Analytic Spring2D evaluator
+function evalSpring1D(x0, v0, dt, response = 0.34, damping = 0.74) {
+  if (dt <= 0) return [x0, v0];
+  const w0 = (2 * Math.PI) / response;
+  const a = damping * w0;
+  const settle = Math.log(1000) / a;
+  if (dt >= settle) return [0, 0];
+  const wd = w0 * Math.sqrt(Math.max(0, 1 - damping * damping));
+  const decay = Math.exp(-a * dt);
+  const c1 = x0, c2 = (a * x0 + v0) / wd;
+  const s = Math.sin(wd * dt), c = Math.cos(wd * dt);
+  return [decay * (c1 * c + c2 * s), decay * ((c2 * wd - a * c1) * c - (c1 * wd + a * c2) * s)];
+}
+
+function sampleCursorPos(tSec) {
+  if (!cursor.to) return null;
+  const dt = Math.max(0, tSec - cursor.start);
+  if (cursor.mode === "spring") {
+    const [ox] = evalSpring1D(cursor.spring.offset.x, cursor.spring.vel.x, dt, cursor.spring.response, cursor.spring.damping);
+    const [oy] = evalSpring1D(cursor.spring.offset.y, cursor.spring.vel.y, dt, cursor.spring.response, cursor.spring.damping);
+    return { x: cursor.spring.target.x + ox, y: cursor.spring.target.y + oy };
+  }
+  if (cursor.mode === "instant") return cursor.to;
+  if (cursor.mode === "critical") {
+    const p = 1 - (1 + cursor.omega * dt) * Math.exp(-cursor.omega * dt);
+    return { x: cursor.from.x + (cursor.to.x - cursor.from.x) * p, y: cursor.from.y + (cursor.to.y - cursor.from.y) * p };
+  }
+  const u = cursor.duration <= 0 ? 1 : dt / cursor.duration;
+  const e = criticalEase(u, 7);
+  return { x: cursor.from.x + (cursor.to.x - cursor.from.x) * e, y: cursor.from.y + (cursor.to.y - cursor.from.y) * e };
+}
+
+function sampleCursorVel(tSec) {
+  const eps = 0.001;
+  const t0 = Math.max(cursor.start, tSec - eps);
+  const p0 = sampleCursorPos(t0), p1 = sampleCursorPos(tSec + eps);
+  const span = (tSec + eps) - t0;
+  if (!p0 || !p1 || span <= 1e-6) return { x: 0, y: 0 };
+  return { x: (p1.x - p0.x) / span, y: (p1.y - p0.y) / span };
+}
+
+function apply(step) {
+  $("tool-pill").textContent = step.tool;
+  $("call").textContent = JSON.stringify(step.call, null, 1);
+  $("caption").textContent = step.caption;
+  const r = step.result;
+  if (r.is_error) {
+    $("status").className = "err";
+    $("status").textContent = "is_error: true\n" + r.error;
+    return;
+  }
+  $("status").className = "ok";
+  const lm = r.report.layout_metrics;
+  $("status").textContent = `gen ${r.frame.generation} · capture ${r.frame.capture} · frame ${r.report.frame_id}\n${r.report.summary}\n\n` +
+    r.report.marks.map((m) => `${m.outcome.padEnd(11)} ${m.kind.padEnd(9)} ${m.id}`).join("\n");
+  $("metrics").textContent =
+    `spring: response 0.34s, damping 0.74 (505 ms)\n` +
+    `flight: 600*ln(1+d/100)/ln(7), omega=7\n` +
+    `pad: ${lm.horizontal_padding_min}..${lm.horizontal_padding_max}x${lm.vertical_padding_min}..${lm.vertical_padding_max} px, gap ${lm.obstacle_gap} px`;
+
+  const nowSec = clock / 1000;
+  const nextPtr = r.frame.items.find((i) => i.kind === "pointer");
+  if (nextPtr) {
+    const curPos = cursor.to ? sampleCursorPos(nowSec) : { x: 640, y: 360 };
+    const curVel = cursor.to ? sampleCursorVel(nowSec) : { x: 0, y: 0 };
+    cursor.from = curPos;
+    cursor.to = nextPtr.position;
+    cursor.start = nowSec;
+    cursor.state = nextPtr.state;
+    const m = nextPtr.motion;
+    if (!m || m.kind === "instant") {
+      cursor.mode = "instant";
+    } else if (m.kind === "logarithmic") {
+      cursor.mode = "logarithmic";
+      const d = Math.hypot(cursor.to.x - cursor.from.x, cursor.to.y - cursor.from.y);
+      // Scale visual travel duration slightly for crystal-clear 30 fps readability while keeping exact log ratio.
+      cursor.duration = Math.max(0.24, pointerDuration(d, m.preset) * 2.4);
+    } else if (m.kind === "critical") {
+      cursor.mode = "critical";
+      cursor.omega = m.omega ?? 7;
+    } else {
+      cursor.mode = "spring";
+      cursor.spring = {
+        start: nowSec,
+        target: nextPtr.position,
+        offset: { x: curPos.x - nextPtr.position.x, y: curPos.y - nextPtr.position.y },
+        vel: curVel,
+        response: m.response ?? 0.34,
+        damping: m.damping ?? 0.74,
+      };
+    }
+    if (nextPtr.state === "press") {
+      cursor.pressAt = nowSec + (cursor.mode === "logarithmic" ? cursor.duration * 0.85 : 0.25);
+      cursor.releaseAt = cursor.pressAt + 0.16;
+    } else {
+      cursor.pressAt = null;
+      cursor.releaseAt = null;
+    }
+  }
+  for (const item of r.frame.items) {
+    if (item.kind === "ripple") {
+      const fireAt = nowSec + (cursor.mode === "logarithmic" ? cursor.duration * 0.85 : 0.2);
+      tapBursts.push({ center: item.center, radius: item.radius, color: item.color, start: fireAt, dur: (item.duration_ms || 400) / 1000 });
+    }
+    if (item.kind === "platter") {
+      const prev = platterSprings.get(item.id);
+      const startFrom = prev ? prev.target : (item.desired_bounds || item.bounds);
+      platterSprings.set(item.id, {
+        start: nowSec,
+        born: prev ? prev.born : nowSec,
+        target: item.bounds,
+        offset: { x: startFrom.x - item.bounds.x, y: startFrom.y - item.bounds.y },
+        vel: { x: 0, y: 0 },
+      });
+    }
+  }
+  frame = r.frame;
+  appliedAt = clock;
+}
+
+function drawPlatter(item, nowSec) {
+  const st = platterSprings.get(item.id);
+  const dt = st ? Math.max(0, nowSec - st.start) : 1;
+  const [ox] = st ? evalSpring1D(st.offset.x, st.vel.x, dt) : [0];
+  const [oy] = st ? evalSpring1D(st.offset.y, st.vel.y, dt) : [0];
+  const pop = st ? springPopScale(Math.min(1, (nowSec - st.born) / 0.28)) : 1;
+
+  // Show faint dashed ghost of desired_bounds when PlatterPlacement avoided an obstacle!
+  if (item.desired_bounds && item.placement_offset) {
+    const d = item.desired_bounds;
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = "rgba(255, 149, 0, 0.55)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(d.x, d.y, d.width, d.height, item.radius); ctx.stroke();
+    ctx.setLineDash([]);
+    // Upward avoidance arrow
+    const cx = d.x + d.width / 2;
+    ctx.strokeStyle = "rgba(96, 205, 255, 0.72)";
+    ctx.beginPath(); ctx.moveTo(cx, d.y + 6); ctx.lineTo(cx, item.bounds.y + item.bounds.height + 4); ctx.stroke();
+    ctx.restore();
+  }
+
+  const b = { x: item.bounds.x + ox, y: item.bounds.y + oy, width: item.bounds.width, height: item.bounds.height };
+  const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pop, pop);
+  ctx.translate(-cx, -cy);
+
+  // Ambient shadow + frosted glass backing + top hairline
+  ctx.shadowColor = "rgba(0,0,0,0.48)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = "rgba(36, 36, 40, 0.90)";
+  ctx.beginPath(); ctx.roundRect(b.x, b.y, b.width, b.height, item.radius); ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  let ty = b.y + item.padding_y + 13;
+  const tx = b.x + item.padding_x;
+  if (item.heading) {
+    ctx.fillStyle = "#60cdff";
+    ctx.font = `600 ${Math.round(item.font_size + 1.5)}px ${item.heading_font}`;
+    ctx.fillText(item.heading, tx, ty);
+    ty += item.line_height + 4;
+  }
+  ctx.fillStyle = item.foreground || "#ffffffe6";
+  ctx.font = `${item.emphasized ? "600" : "400"} ${Math.round(item.font_size)}px ${item.body_font}`;
+  // Simple word wrap inside platter bounds
+  const words = item.body.split(" ");
+  let line = "";
+  const maxW = b.width - item.padding_x * 2;
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, tx, ty);
+      ty += item.line_height;
+      line = w;
+    } else line = test;
+  }
+  if (line) ctx.fillText(line, tx, ty);
+  ctx.restore();
+}
+
+function drawSkydivePointer(item, nowSec) {
+  const pos = sampleCursorPos(nowSec);
+  if (!pos) return;
+  const vel = sampleCursorVel(nowSec);
+  const speed = Math.hypot(vel.x, vel.y);
+
+  // Press scale (22 ms smoothstep in, 105 ms out) -> (1 - 0.125*p)*1.04
+  let pressIn = 0, pressFade = 0;
+  if (cursor.pressAt !== null && nowSec >= cursor.pressAt) {
+    pressIn = smoothstep((nowSec - cursor.pressAt) / 0.022);
+    pressFade = cursor.releaseAt && nowSec >= cursor.releaseAt
+      ? 1 - smoothstep((nowSec - cursor.releaseAt) / 0.105)
+      : 1;
+  }
+  const press = pressIn * pressFade;
+  const cScale = press > 0 ? (1 - 0.125 * press) * 1.04 : 1;
+
+  // Backward tapered trail (1 ms step, max 160 ms / 160 pt, exp(-arc/38), 1-s^2, base radius 4.8668)
+  if (item.trail !== false && cursor.mode !== "instant") {
+    const pts = [];
+    let prev = pos, arc = 0;
+    for (let back = 0.002; back <= 0.16 && arc < 160; back += 0.002) {
+      const t = nowSec - back;
+      if (t < cursor.start) break;
+      const s = sampleCursorPos(t);
+      const d = Math.hypot(s.x - prev.x, s.y - prev.y);
+      if (d >= 0.4) { arc += d; pts.push([s, arc]); prev = s; }
+    }
+    const trailOp = (1 - 0.84 * pressIn) * smoothstep(arc / 5);
+    if (arc > 1 && trailOp > 0.01) {
+      for (const [p, sArc] of pts) {
+        const s = Math.min(1, sArc / arc);
+        const spatial = Math.exp(-sArc / 38);
+        const r = 4.8668 * spatial * Math.max(0, 1 - s * s) * 1.35;
+        const op = trailOp * spatial * (1 - smoothstep(Math.pow(s, 1.25))) * 0.72;
+        if (r > 0.3 && op > 0.01) {
+          ctx.fillStyle = `rgba(96, 205, 255, ${op.toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(p.x + 4, p.y + 8, r, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+  }
+
+  // Velocity smear stretch: 0.13 * tanh((4.6*0.6/10.75) * speed/100)
+  const stretch = (item.smear !== false) ? 0.13 * Math.tanh(0.256744 * (speed / 100)) * (1 - 0.5 * press) : 0;
+  const moveAngle = speed > 10 ? Math.atan2(vel.y, vel.x) : 0;
+
+  ctx.save();
+  ctx.translate(pos.x, pos.y);
+  if (stretch > 0.003) {
+    ctx.rotate(moveAngle);
+    ctx.scale(1 + stretch, 1 / Math.sqrt(1 + stretch));
+    ctx.rotate(-moveAngle);
+  }
+  ctx.rotate((item.angle * Math.PI) / 180);
+  ctx.scale(cScale, cScale);
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(0, 26); ctx.lineTo(7, 20); ctx.lineTo(12, 31);
+  ctx.lineTo(17, 29); ctx.lineTo(12, 18); ctx.lineTo(21, 18); ctx.closePath();
+  ctx.fillStyle = "#60cdff"; ctx.strokeStyle = "#0a0c12"; ctx.lineWidth = 2;
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  if (item.label) {
+    ctx.save();
+    ctx.font = "600 12px Segoe UI, system-ui";
+    const w = ctx.measureText(item.label).width + 18;
+    ctx.fillStyle = "rgba(18, 22, 32, 0.92)";
+    ctx.strokeStyle = "rgba(96, 205, 255, 0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.roundRect(pos.x + 20, pos.y + 24, w, 24, 12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillText(item.label, pos.x + 29, pos.y + 40);
+    ctx.restore();
+  }
+}
+
+function render(nowMs) {
+  const nowSec = nowMs / 1000;
+  ctx.clearRect(0, 0, 1280, 720);
+  if (!frame) return;
+  const ageSec = (nowMs - appliedAt) / 1000;
+
+  for (const item of frame.items) {
+    if (item.kind !== "brush" && item.ink && item.ink.length > 0) {
+      // style: "hand" — the Rust ink model already turned the shape into pen strokes.
+      if (item.kind === "rect" && item.fill) {
+        ctx.save(); ctx.globalAlpha = item.opacity ?? 1; ctx.fillStyle = item.fill;
+        ctx.fillRect(item.bounds.x, item.bounds.y, item.bounds.width, item.bounds.height); ctx.restore();
+      }
+      drawInk(item.ink, item.color || item.stroke_color || item.stroke, item.opacity ?? 1, ageSec);
+      continue;
+    }
+    if (item.kind === "spotlight") {
+      ctx.save();
+      ctx.fillStyle = `rgba(0,0,0,${item.dim})`;
+      ctx.beginPath(); ctx.rect(0, 0, 1280, 720);
+      ctx.roundRect(item.hole.x, item.hole.y, item.hole.width, item.hole.height, item.radius);
+      ctx.fill("evenodd");
+      ctx.restore();
+    } else if (item.kind === "rect") {
+      ctx.save();
+      ctx.globalAlpha = item.opacity ?? 1;
+      ctx.beginPath(); ctx.roundRect(item.bounds.x, item.bounds.y, item.bounds.width, item.bounds.height, item.radius);
+      if (item.fill) { ctx.fillStyle = item.fill; ctx.fill(); }
+      if (item.stroke) { ctx.strokeStyle = item.stroke; ctx.lineWidth = item.stroke_width; ctx.stroke(); }
+      ctx.restore();
+    } else if (item.kind === "line") {
+      ctx.save();
+      ctx.globalAlpha = item.opacity ?? 1;
+      ctx.strokeStyle = item.color; ctx.lineWidth = item.stroke_width; ctx.lineCap = item.cap || "round";
+      if (item.dashed) ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(item.from.x, item.from.y); ctx.lineTo(item.to.x, item.to.y); ctx.stroke();
+      ctx.restore();
+    } else if (item.kind === "arc") {
+      const reveal = Math.min(1, ageSec / 0.36);
+      const sRad = (item.start_degrees * Math.PI) / 180;
+      const eRad = ((item.start_degrees + (item.end_degrees - item.start_degrees) * criticalEase(reveal, 7)) * Math.PI) / 180;
+      ctx.save();
+      ctx.globalAlpha = item.opacity ?? 1;
+      ctx.strokeStyle = item.color; ctx.lineWidth = item.stroke_width; ctx.lineCap = item.cap || "round";
+      ctx.beginPath(); ctx.arc(item.center.x, item.center.y, item.radius, sRad, eRad); ctx.stroke();
+      ctx.restore();
+    } else if (item.kind === "brush") {
+      if (item.ink && item.ink.length > 0) {
+        drawInk(item.ink, item.stroke_color, item.opacity ?? 1, ageSec);
+      } else {
+        ctx.save();
+        ctx.strokeStyle = item.stroke_color; ctx.lineWidth = item.stroke_width;
+        ctx.lineCap = item.cap || "round"; ctx.lineJoin = item.join || "round";
+        ctx.globalAlpha = item.opacity ?? 1;
+        for (const seg of item.segments) {
+          ctx.beginPath(); ctx.moveTo(seg[0].x, seg[0].y);
+          for (let i = 1; i < seg.length; i++) ctx.lineTo(seg[i].x, seg[i].y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    } else if (item.kind === "text") {
+      ctx.save();
+      ctx.fillStyle = item.color;
+      ctx.font = `${item.emphasized ? "600" : "400"} ${Math.round(item.font_size)}px ${item.font_family}`;
+      ctx.fillText(item.text, item.position.x, item.position.y + item.font_size);
+      ctx.restore();
+    } else if (item.kind === "platter") {
+      drawPlatter(item, nowSec);
+    } else if (item.kind === "marquee") {
+      const sweep = item.drag_sweep ? criticalEase(Math.min(1, ageSec / 0.42), 7) : 1;
+      const b = {
+        x: item.bounds.x,
+        y: item.bounds.y,
+        width: Math.max(2, item.bounds.width * sweep),
+        height: Math.max(2, item.bounds.height * sweep),
+      };
+      const accent = item.color || "#60cdff";
+      ctx.save();
+      if (item.dim_outside > 0.005) {
+        ctx.fillStyle = `rgba(0,0,0,${(item.dim_outside * sweep).toFixed(3)})`;
+        ctx.beginPath(); ctx.rect(0, 0, 1280, 720);
+        ctx.roundRect(b.x, b.y, b.width, b.height, item.radius || 0);
+        ctx.fill("evenodd");
+      }
+      ctx.fillStyle = accent; ctx.globalAlpha = 0.09 * sweep;
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.width, b.height, item.radius || 0); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.width, b.height, item.radius || 0);
+      ctx.lineWidth = 2.2; ctx.strokeStyle = "rgba(255,255,255,0.96)"; ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.width, b.height, item.radius || 0);
+      ctx.lineWidth = 1.5; ctx.strokeStyle = item.marching_ants ? "rgba(0,0,0,0.95)" : accent;
+      if (item.marching_ants) { ctx.setLineDash([4, 4]); ctx.lineDashOffset = -(ageSec * 24); }
+      ctx.stroke(); ctx.setLineDash([]);
+      if (item.handles && sweep >= 0.85) {
+        const xm = b.x + b.width / 2, ym = b.y + b.height / 2;
+        for (const [hx, hy] of [[b.x,b.y],[xm,b.y],[b.x+b.width,b.y],[b.x+b.width,ym],[b.x+b.width,b.y+b.height],[xm,b.y+b.height],[b.x,b.y+b.height],[b.x,ym]]) {
+          ctx.fillStyle = "#fff"; ctx.fillRect(hx - 4, hy - 4, 8, 8);
+          ctx.strokeStyle = accent; ctx.lineWidth = 1.25; ctx.strokeRect(hx - 4, hy - 4, 8, 8);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  // Render active 400 ms TapBurst click rings.
+  for (let i = tapBursts.length - 1; i >= 0; i--) {
+    const b = tapBursts[i];
+    if (nowSec < b.start) continue;
+    const p = (nowSec - b.start) / b.dur;
+    if (p >= 1) { tapBursts.splice(i, 1); continue; }
+    const ease = 1 - Math.pow(1 - p, 2.4);
+    ctx.save();
+    ctx.strokeStyle = b.color;
+    ctx.globalAlpha = (1 - p) * 0.9;
+    ctx.lineWidth = 3 * (1 - 0.5 * p);
+    ctx.beginPath(); ctx.arc(b.center.x, b.center.y, b.radius * (0.25 + 0.95 * ease), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  const ptr = frame.items.find((i) => i.kind === "pointer");
+  if (ptr) drawSkydivePointer(ptr, nowSec);
+}
+
+let index = 0, nextAt = 400, clock = 0;
+function tick(t) {
+  clock = t;
+  while (t >= nextAt) {
+    const step = data.frames[index];
+    apply(step);
+    nextAt += step.hold;
+    index = (index + 1) % data.frames.length;
+  }
+  render(t);
+}
+if (new URLSearchParams(location.search).has("manual")) {
+  window.__advance = (ms) => tick(clock + ms);
+  $("caption").hidden = true;
+  tick(0);
+} else {
+  const t0 = Date.now();
+  const loop = () => { tick(Date.now() - t0); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

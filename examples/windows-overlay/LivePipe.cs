@@ -23,15 +23,18 @@ public sealed class Selection {
 }
 
 public sealed class LiveDelta {
-    public string status,op,error,color,protocol;
+    public string status,op,error,color,protocol,tool,id;
     public ulong? seq;
     public ulong last_seq;
     public float width;
     public string text;
     public float font_size;
+    public bool interrupted;
     public PointF position;
     public PointF[] points;
     public PointF[][] cubics;
+    public Dab[] dabs;
+    public InkPt[] ink;
     public Sweep[] strokes;
     public Selection selection;
     public Frame surface;
