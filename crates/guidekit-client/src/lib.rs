@@ -211,8 +211,15 @@ impl std::fmt::Debug for Transport {
 
 /// Synchronous, zero-Tokio client that evaluates marks via `guidekit` and emits
 /// `WireMessage` JSONL frames to a local GPU overlay host or DCC-Buddy daemon.
+///
+/// For `Transport::Endpoint`, keeps a persistent [`LocalSocketStream`] and a
+/// reusable serialization buffer so high-rate 60–120 fps updates send each
+/// JSONL frame in a single contiguous `write_all` syscall with transparent
+/// one-shot reconnect if the overlay daemon restarts.
 pub struct GuideKitClient {
     transport: Transport,
+    endpoint_stream: Option<LocalSocketStream>,
+    write_buf: Vec<u8>,
     guide_id: String,
     step_id: String,
     surface: Surface,
@@ -254,6 +261,8 @@ impl GuideKitClient {
     ) -> Self {
         Self {
             transport,
+            endpoint_stream: None,
+            write_buf: Vec::with_capacity(4096),
             guide_id: guide_id.into(),
             step_id: "step_1".into(),
             surface,
@@ -264,6 +273,12 @@ impl GuideKitClient {
             disabled: false,
             best_effort: true,
         }
+    }
+
+    /// Explicitly close any cached persistent `ipckit` stream (the next `emit`
+    /// reconnects automatically).
+    pub fn disconnect(&mut self) {
+        self.endpoint_stream = None;
     }
 
     pub fn set_disabled(&mut self, disabled: bool) {
@@ -472,20 +487,31 @@ impl GuideKitClient {
         if self.disabled || is_globally_disabled() {
             return Ok(EmitOutcome::Disabled);
         }
+        if matches!(self.transport, Transport::Null) {
+            return Ok(EmitOutcome::Disabled);
+        }
+        self.write_buf.clear();
+        serde_json::to_writer(&mut self.write_buf, msg)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        self.write_buf.push(b'\n');
+
         match &mut self.transport {
             Transport::Null => Ok(EmitOutcome::Disabled),
             Transport::Writer(w) => {
-                serde_json::to_writer(&mut *w, msg)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                w.write_all(b"\n")?;
+                w.write_all(&self.write_buf)?;
                 w.flush()?;
                 Ok(EmitOutcome::Sent)
             }
-            Transport::Endpoint(path) => match write_endpoint(path, msg) {
-                Ok(()) => Ok(EmitOutcome::Sent),
-                Err(e) if self.best_effort && is_missing_daemon(&e) => Ok(EmitOutcome::NoDaemon),
-                Err(e) => Err(e),
-            },
+            Transport::Endpoint(path) => {
+                let path = path.clone();
+                match write_endpoint_persistent(&path, &mut self.endpoint_stream, &self.write_buf) {
+                    Ok(()) => Ok(EmitOutcome::Sent),
+                    Err(e) if self.best_effort && is_missing_daemon(&e) => {
+                        Ok(EmitOutcome::NoDaemon)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
         }
     }
 }
@@ -1001,12 +1027,24 @@ fn connect_endpoint_with_retry(path: &str) -> io::Result<LocalSocketStream> {
     unreachable!()
 }
 
-fn write_endpoint(path: &str, msg: &WireMessage) -> io::Result<()> {
+fn write_endpoint_persistent(
+    path: &str,
+    cached: &mut Option<LocalSocketStream>,
+    payload: &[u8],
+) -> io::Result<()> {
+    // Fast path: reuse persistent ipckit stream with a single contiguous write syscall.
+    if let Some(stream) = cached.as_mut() {
+        if stream.write_all(payload).is_ok() && stream.flush().is_ok() {
+            return Ok(());
+        }
+        // Peer closed or restarted — drop stale handle and transparently reconnect once.
+        *cached = None;
+    }
     let mut stream = connect_endpoint_with_retry(path)?;
-    serde_json::to_writer(&mut stream, msg)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    stream.write_all(b"\n")?;
-    stream.flush()
+    stream.write_all(payload)?;
+    stream.flush()?;
+    *cached = Some(stream);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1190,23 +1228,15 @@ mod tests {
         let (msg_tx, msg_rx) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
             let _ = ready_tx.send(());
-            let mut readers = Vec::new();
-            for _ in 0..3 {
-                let stream = listener.accept().expect("accept client");
-                let tx = msg_tx.clone();
-                readers.push(std::thread::spawn(move || {
-                    let reader = BufReader::new(stream);
-                    for line in reader.lines() {
-                        let line = line.expect("read line");
-                        if !line.trim().is_empty() {
-                            let msg = serde_json::from_str::<WireMessage>(&line).expect("json");
-                            tx.send(msg).expect("send msg");
-                        }
-                    }
-                }));
-            }
-            for r in readers {
-                r.join().expect("reader thread");
+            // Persistent client sends all 3 frames over ONE single ipckit connection!
+            let stream = listener.accept().expect("accept persistent client");
+            let reader = BufReader::new(stream);
+            for line in reader.lines() {
+                let line = line.expect("read line");
+                if !line.trim().is_empty() {
+                    let msg = serde_json::from_str::<WireMessage>(&line).expect("json");
+                    msg_tx.send(msg).expect("send msg");
+                }
             }
         });
         ready_rx.recv().expect("server thread started");
@@ -1242,6 +1272,8 @@ mod tests {
             client.clear(CancelReason::Stop).expect("clear"),
             EmitOutcome::Sent
         );
+        // Close client stream so server EOF finishes cleanly.
+        client.disconnect();
 
         server.join().expect("server thread");
         let received: Vec<WireMessage> = (0..3)
@@ -1252,23 +1284,102 @@ mod tests {
             })
             .collect();
         assert_eq!(received.len(), 3);
-        assert!(received
-            .iter()
-            .any(|m| matches!(m, WireMessage::Frame { .. })));
-        assert!(received.iter().any(|m| matches!(
-            m,
+        assert!(matches!(received[0], WireMessage::Frame { .. }));
+        assert!(matches!(
+            received[1],
             WireMessage::BindTarget {
                 pid: Some(4321),
                 ..
             }
-        )));
-        assert!(received.iter().any(|m| matches!(
-            m,
+        ));
+        assert!(matches!(
+            received[2],
             WireMessage::Clear {
                 reason: CancelReason::Stop,
                 ..
             }
-        )));
+        ));
+    }
+
+    #[test]
+    fn ipckit_persistent_stream_reconnects_and_streams_fast() {
+        use std::io::{BufRead, BufReader};
+        use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        #[cfg(windows)]
+        let endpoint = format!(
+            r"\\.\pipe\guidekit-ipckit-perf-{}-{nonce}",
+            std::process::id()
+        );
+        #[cfg(not(windows))]
+        let endpoint = format!(
+            "/tmp/guidekit-ipckit-perf-{}-{nonce}.sock",
+            std::process::id()
+        );
+
+        let listener = bind_listener(&endpoint).expect("bind ipckit listener");
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        const BURST: usize = 200;
+        let server = std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            // Session 1: accept, read 1 frame, then simulate daemon restart by dropping stream.
+            {
+                let stream = listener.accept().expect("accept session 1");
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read first");
+                assert!(!line.trim().is_empty());
+            }
+            // Session 2: accept transparently reconnected persistent stream and read BURST frames.
+            let stream = listener.accept().expect("accept session 2");
+            let reader = BufReader::new(stream);
+            let mut count = 0usize;
+            for line in reader.lines() {
+                if !line.expect("read burst line").trim().is_empty() {
+                    count += 1;
+                }
+            }
+            count
+        });
+        ready_rx.recv().expect("server started");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        let mut client = GuideKitClient::with_transport(
+            "ipckit-perf",
+            surface("viewport", 1920.0, 1080.0, Theme::Dark, true),
+            Transport::Endpoint(endpoint),
+        );
+        client.set_best_effort(false);
+
+        assert_eq!(client.bind_pid(1001).expect("session 1"), EmitOutcome::Sent);
+        // Wait briefly so session 1 drops and session 2 enters accept().
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        let t0 = Instant::now();
+        for i in 0..BURST {
+            assert_eq!(
+                client.bind_pid(2000 + i as u32).expect("persistent burst"),
+                EmitOutcome::Sent
+            );
+        }
+        let elapsed = t0.elapsed();
+        client.disconnect();
+
+        let count = server.join().expect("server thread");
+        assert_eq!(count, BURST);
+        let us_per_msg = elapsed.as_secs_f64() * 1e6 / BURST as f64;
+        eprintln!(
+            "[ipckit persistent stream] {BURST} messages in {:.2} ms ({us_per_msg:.1} us/msg)",
+            elapsed.as_secs_f64() * 1e3
+        );
+        assert!(
+            us_per_msg < 1000.0,
+            "persistent ipckit stream should stay well under 1 ms/msg, got {us_per_msg:.1} us/msg"
+        );
     }
 
     #[test]
