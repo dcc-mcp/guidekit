@@ -168,6 +168,17 @@ class GuideKitClient:
         self.targets: dict[str, dict[str, float]] = {}
         self.current_marks: list[dict[str, Any]] = []
         self._lease_seq = 0
+        self._ipckit_stream: Any = None
+
+    def close(self) -> None:
+        """Close any cached persistent `ipckit` stream."""
+        self._ipckit_stream = None
+
+    def __enter__(self) -> "GuideKitClient":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     @classmethod
     def connect(cls, guide_id: str, surface: Surface, **kwargs: Any) -> "GuideKitClient":
@@ -389,9 +400,17 @@ class GuideKitClient:
         payload = (json.dumps(msg, separators=(",", ":")) + "\n").encode("utf-8")
         try:
             if _ipckit is not None and hasattr(_ipckit, "LocalSocketStream"):
+                if self._ipckit_stream is not None:
+                    try:
+                        self._ipckit_stream.write_all(payload)
+                        self._ipckit_stream.flush()
+                        return EmitOutcome.SENT
+                    except OSError:
+                        self._ipckit_stream = None
                 stream = _ipckit.LocalSocketStream.connect(self.endpoint)
                 stream.write_all(payload)
                 stream.flush()
+                self._ipckit_stream = stream
             elif sys.platform == "win32":
                 with open(self.endpoint, "wb") as pipe:
                     pipe.write(payload)
@@ -402,6 +421,7 @@ class GuideKitClient:
                     sock.sendall(payload)
             return EmitOutcome.SENT
         except OSError:
+            self._ipckit_stream = None
             if self.best_effort:
                 return EmitOutcome.NO_DAEMON
             raise

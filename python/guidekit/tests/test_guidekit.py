@@ -77,6 +77,7 @@ class GuideKitPythonSdkTests(unittest.TestCase):
         import guidekit.client as client_mod
 
         sent: list[tuple[str, bytes]] = []
+        connects = 0
 
         class _FakeStream:
             def __init__(self, endpoint: str) -> None:
@@ -92,22 +93,26 @@ class GuideKitPythonSdkTests(unittest.TestCase):
         class _FakeLocalSocketStream:
             @staticmethod
             def connect(endpoint: str) -> _FakeStream:
+                nonlocal connects
+                connects += 1
                 return _FakeStream(endpoint)
 
         fake_ipckit = types.SimpleNamespace(LocalSocketStream=_FakeLocalSocketStream)
         with mock.patch.object(client_mod, "_ipckit", fake_ipckit):
             self.assertTrue(client_mod.uses_ipckit())
-            client = GuideKitClient(
+            with GuideKitClient(
                 "py-ipckit",
                 Surface.dark(1280, 720),
                 endpoint=r"\\.\pipe\guidekit-v1",
-            )
-            out = client.clear("stop")
-            self.assertEqual(out, EmitOutcome.SENT)
-            self.assertEqual(len(sent), 1)
+            ) as client:
+                self.assertEqual(client.bind_pid(1234), EmitOutcome.SENT)
+                self.assertEqual(client.clear("stop"), EmitOutcome.SENT)
+            self.assertEqual(connects, 1)
+            self.assertEqual(len(sent), 2)
             self.assertEqual(sent[0][0], r"\\.\pipe\guidekit-v1")
-            self.assertIn(b'"op":"clear"', sent[0][1])
-            self.assertTrue(sent[0][1].endswith(b"\n"))
+            self.assertIn(b'"op":"bind_target"', sent[0][1])
+            self.assertIn(b'"op":"clear"', sent[1][1])
+            self.assertTrue(sent[1][1].endswith(b"\n"))
 
 
 if __name__ == "__main__":
