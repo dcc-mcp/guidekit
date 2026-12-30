@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.2.0](https://github.com/dcc-mcp/guidekit/compare/v0.1.0...v0.2.0) (2026-12-30)
+
+
+### Features
+
+* 22-mark annotation engine, 60fps GPU overlay, DOM Web SDK & Agent Skills ([#14](https://github.com/dcc-mcp/guidekit/issues/14)) ([b593570](https://github.com/dcc-mcp/guidekit/commit/b5935702983f4da879c26f36c9880ab1567b3a8e))
+* **ipc:** adopt ipckit transport across guidekit-client, guidekit-overlay & Python SDK ([#15](https://github.com/dcc-mcp/guidekit/issues/15)) ([b3aaf20](https://github.com/dcc-mcp/guidekit/commit/b3aaf2001cfd43ca4742fcd6b957aa261499f4eb))
+* **linux:** harden native canvas overlay validation ([a59746b](https://github.com/dcc-mcp/guidekit/commit/a59746b16286275f622490f78e27232aae021e0a))
+* **linux:** harden native canvas overlay validation ([43bbeb7](https://github.com/dcc-mcp/guidekit/commit/43bbeb71f7a8d7024b2e2bd397f93604b21b8899))
+
+
+### Bug Fixes
+
+* **linux:** address overlay validation review findings ([cb419cc](https://github.com/dcc-mcp/guidekit/commit/cb419cc118c94e7ddd5972ccae5125cb0178c9d9))
+
+
+### Performance Improvements
+
+* **ipc:** reuse persistent ipckit stream and contiguous buffer ([#16](https://github.com/dcc-mcp/guidekit/issues/16)) ([899f90a](https://github.com/dcc-mcp/guidekit/commit/899f90a09e2db51c77abe18d0789d13ef3aaad7c))
+
 ## 0.1.0 (2026-12-29)
 
 
