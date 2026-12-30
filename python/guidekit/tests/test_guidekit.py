@@ -71,6 +71,44 @@ class GuideKitPythonSdkTests(unittest.TestCase):
         self.assertEqual(out, EmitOutcome.DISABLED)
         self.assertEqual(events, [])
 
+    def test_ipckit_backend_dispatch_when_available(self) -> None:
+        import types
+        from unittest import mock
+        import guidekit.client as client_mod
+
+        sent: list[tuple[str, bytes]] = []
+
+        class _FakeStream:
+            def __init__(self, endpoint: str) -> None:
+                self._endpoint = endpoint
+                self.flushed = False
+
+            def write_all(self, data: bytes) -> None:
+                sent.append((self._endpoint, data))
+
+            def flush(self) -> None:
+                self.flushed = True
+
+        class _FakeLocalSocketStream:
+            @staticmethod
+            def connect(endpoint: str) -> _FakeStream:
+                return _FakeStream(endpoint)
+
+        fake_ipckit = types.SimpleNamespace(LocalSocketStream=_FakeLocalSocketStream)
+        with mock.patch.object(client_mod, "_ipckit", fake_ipckit):
+            self.assertTrue(client_mod.uses_ipckit())
+            client = GuideKitClient(
+                "py-ipckit",
+                Surface.dark(1280, 720),
+                endpoint=r"\\.\pipe\guidekit-v1",
+            )
+            out = client.clear("stop")
+            self.assertEqual(out, EmitOutcome.SENT)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0][0], r"\\.\pipe\guidekit-v1")
+            self.assertIn(b'"op":"clear"', sent[0][1])
+            self.assertTrue(sent[0][1].endswith(b"\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
