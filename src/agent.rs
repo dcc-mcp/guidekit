@@ -471,6 +471,11 @@ pub(crate) fn normalize_marks(
                     speed_preset,
                     trail,
                     smear,
+                    sprite_path,
+                    sprite_hotspot,
+                    sprite_size,
+                    badge_path,
+                    accent,
                 } => Mark::Pointer {
                     id,
                     anchor,
@@ -484,6 +489,11 @@ pub(crate) fn normalize_marks(
                     speed_preset,
                     trail,
                     smear,
+                    sprite_path,
+                    sprite_hotspot,
+                    sprite_size,
+                    badge_path,
+                    accent,
                 },
                 Mark::Ripple {
                     id,

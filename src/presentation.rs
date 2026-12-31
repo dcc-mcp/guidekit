@@ -998,6 +998,24 @@ pub enum Mark {
         trail: Option<bool>,
         #[serde(default)]
         smear: Option<bool>,
+        /// Optional verified transparent PNG cursor sprite path (e.g. Artwork Buddy
+        /// `portrait-l/*.png` or `takeover.png`) rendered directly on GPU via Direct2D.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite_path: Option<String>,
+        /// Normalized hotspot `[hx, hy]` in `0.0..=1.0` inside `sprite_path`
+        /// (default `[0.125, 0.125]`, matching `(4, 4)` on a `32x32` logical cursor).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite_hotspot: Option<[f32; 2]>,
+        /// Logical render size in DIPs for `sprite_path` (default `56.0`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite_size: Option<f32>,
+        /// Optional secondary companion pet/avatar PNG anchored at lower-right of
+        /// `sprite_path` (for studio profiles whose arrow and pet are separate assets).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        badge_path: Option<String>,
+        /// Optional hex accent color override (e.g. `#16B9E6`) matching the active cursor profile.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
     },
     /// Click feedback: an expanding ring at a point or target.
     Ripple {
@@ -1853,6 +1871,16 @@ pub enum RenderedMark {
         trail: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         smear: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite_hotspot: Option<[f32; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sprite_size: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        badge_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
     },
     Ripple {
         id: String,
@@ -2608,11 +2636,25 @@ pub fn validate_contract(c: &PresentationContract) -> Result<(), String> {
                 angle,
                 label,
                 motion,
+                sprite_hotspot,
+                sprite_size,
                 ..
             } => {
                 validate_location(anchor, position, mark.id())?;
                 if angle.is_some_and(|a| !a.is_finite() || !(-360.0..=360.0).contains(&a)) {
                     return Err(format!("invalid pointer angle: {}", mark.id()));
+                }
+                if let Some([hx, hy]) = sprite_hotspot {
+                    if !hx.is_finite()
+                        || !hy.is_finite()
+                        || !(0.0..=1.0).contains(hx)
+                        || !(0.0..=1.0).contains(hy)
+                    {
+                        return Err(format!("invalid pointer sprite_hotspot: {}", mark.id()));
+                    }
+                }
+                if sprite_size.is_some_and(|s| !s.is_finite() || !(8.0..=256.0).contains(&s)) {
+                    return Err(format!("invalid pointer sprite_size: {}", mark.id()));
                 }
                 if let Some(label) = label {
                     if label.trim().is_empty() || label.len() > LIMITS.max_note_heading_bytes {
@@ -3507,6 +3549,11 @@ pub(crate) fn render_decided(
                 speed_preset,
                 trail,
                 smear,
+                sprite_path,
+                sprite_hotspot,
+                sprite_size,
+                badge_path,
+                accent,
             } => match locate(anchor, position, &req.targets) {
                 Ok(p) if clip.contains_point(p) => {
                     let motion = if req.reduced_motion {
@@ -3526,7 +3573,9 @@ pub(crate) fn render_decided(
                         angle: angle.unwrap_or(0.0),
                         label: label.clone(),
                         label_font: tokens.body_font.clone(),
-                        color: tokens.ghost_pointer.clone(),
+                        color: accent
+                            .clone()
+                            .unwrap_or_else(|| tokens.ghost_pointer.clone()),
                         settle_ms: motion.settle_ms(),
                         motion,
                         treatment: *treatment,
@@ -3541,6 +3590,11 @@ pub(crate) fn render_decided(
                         } else {
                             *smear
                         },
+                        sprite_path: sprite_path.clone(),
+                        sprite_hotspot: *sprite_hotspot,
+                        sprite_size: *sprite_size,
+                        badge_path: badge_path.clone(),
+                        accent: accent.clone(),
                     });
                 }
                 Ok(_) => {}

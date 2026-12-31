@@ -25,14 +25,16 @@ mod win {
     use guidekit::raster::{
         callout_pill_layout, ActiveEraserTip, DirtyRect, PixelFormat, RasterBuffer, Rgba,
     };
+    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::f64::consts::TAU;
     use std::ffi::c_void;
     use std::mem::size_of;
+    use std::path::Path;
     use std::sync::{mpsc, Mutex, Once, OnceLock};
     use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
-        CloseHandle, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+        CloseHandle, COLORREF, GENERIC_READ, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Direct2D::Common::{
         D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
@@ -87,6 +89,13 @@ mod win {
         CreateRoundRectRgn, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW,
         ReleaseDC, SelectObject, SetWindowRgn, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
         DIB_RGB_COLORS, HBITMAP, HDC, HMONITOR, MONITORINFO, RGN_DIFF,
+    };
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+        WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -1055,6 +1064,7 @@ mod win {
         effect_group: IDCompositionEffectGroup,
         dwrite: IDWriteFactory,
         pointer_trails: HashMap<String, Vec<(f32, f32, f64)>>,
+        sprite_cache: RefCell<HashMap<String, Option<ID2D1Bitmap1>>>,
         pub adapter_name: String,
         pub dirty_pixels_uploaded: u64,
         pub full_pixels_budget: u64,
@@ -1270,6 +1280,7 @@ mod win {
                     effect_group,
                     dwrite,
                     pointer_trails: HashMap::new(),
+                    sprite_cache: RefCell::new(HashMap::new()),
                     adapter_name,
                     dirty_pixels_uploaded: 0,
                     full_pixels_budget: 0,
@@ -3761,6 +3772,62 @@ mod win {
                 .retain(|k, _| active.iter().any(|a| a == k));
         }
 
+        unsafe fn load_sprite_bitmap(&self, path: &str) -> Option<ID2D1Bitmap1> {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Some(cached) = self.sprite_cache.borrow().get(trimmed) {
+                return cached.clone();
+            }
+            let loaded = (|| -> Option<ID2D1Bitmap1> {
+                let p = Path::new(trimmed);
+                if !p
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                {
+                    return None;
+                }
+                let meta = std::fs::metadata(p).ok()?;
+                if !meta.is_file() || meta.len() == 0 || meta.len() > 2 * 1024 * 1024 {
+                    return None;
+                }
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let wic: IWICImagingFactory =
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+                let wide = HSTRING::from(trimmed);
+                let decoder = wic
+                    .CreateDecoderFromFilename(
+                        &wide,
+                        None,
+                        GENERIC_READ,
+                        WICDecodeMetadataCacheOnLoad,
+                    )
+                    .ok()?;
+                let frame0 = decoder.GetFrame(0).ok()?;
+                let converter = wic.CreateFormatConverter().ok()?;
+                converter
+                    .Initialize(
+                        &frame0,
+                        &GUID_WICPixelFormat32bppPBGRA,
+                        WICBitmapDitherTypeNone,
+                        None,
+                        0.0,
+                        WICBitmapPaletteTypeCustom,
+                    )
+                    .ok()?;
+                self.d2d_ctx
+                    .CreateBitmapFromWicBitmap(&converter, None)
+                    .ok()
+            })();
+            let mut cache = self.sprite_cache.borrow_mut();
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert(trimmed.to_owned(), loaded.clone());
+            loaded
+        }
+
         unsafe fn draw_gpu_pointer(
             &self,
             frame: &RenderFrame,
@@ -3778,6 +3845,11 @@ mod win {
                 treatment,
                 trail,
                 smear,
+                sprite_path,
+                sprite_hotspot,
+                sprite_size,
+                badge_path,
+                accent: accent_hex,
                 ..
             } = item
             else {
@@ -3797,9 +3869,14 @@ mod win {
             let rad = angle.to_radians();
             let (sa, ca) = rad.sin_cos();
 
-            // Studio semantic color tokens for the Skydive companion cursor:
-            // Hover = Action Cyan (#57D4F3), Drag = Hover Cyan (#83E2F9), Press = Emerald (#59DDB1).
-            let accent = if is_skydive {
+            // Studio semantic color tokens for the Skydive companion cursor, honoring
+            // explicit Artwork profile accent hex (e.g. #16B9E6 / #E9AD55 / #62C6D2).
+            let accent = if let Some(hex) = accent_hex.as_deref() {
+                match state {
+                    PointerState::Press => Rgba::from_rgba8(89, 221, 177, 255),
+                    _ => Rgba::from_hex(hex, 1.0),
+                }
+            } else if is_skydive {
                 match state {
                     PointerState::Press => Rgba::from_rgba8(89, 221, 177, 255),
                     PointerState::Drag => Rgba::from_rgba8(131, 226, 249, 255),
@@ -3953,110 +4030,159 @@ mod win {
                 }
             }
 
-            // 4. Sculpted pointer geometry (distinct aerodynamic silhouette in Skydive mode)
-            let raw: [(f32, f32); 7] = if is_skydive {
-                [
-                    (0.0, 0.0),
-                    (1.4, 24.4),
-                    (7.4, 18.4),
-                    (11.8, 27.6),
-                    (15.6, 25.8),
-                    (11.0, 16.8),
-                    (20.2, 15.6),
-                ]
+            // 4. Official Artwork PNG Avatar Sprite (preferred when provided) OR sculpted vector fallback
+            let sprite_bmp = sprite_path
+                .as_deref()
+                .and_then(|p| self.load_sprite_bitmap(p));
+            let mut rendered_sprite_px: Option<f32> = None;
+            if let Some(bmp) = sprite_bmp {
+                let logical_sz = sprite_size.unwrap_or(58.0).clamp(24.0, 144.0);
+                let draw_px = logical_sz * frame.scale * dpr * press_mul;
+                let [hx, hy] = sprite_hotspot.unwrap_or([0.125, 0.125]);
+                let left = px - hx * draw_px;
+                let top = py - hy * draw_px;
+                let dst = D2D_RECT_F {
+                    left,
+                    top,
+                    right: left + draw_px,
+                    bottom: top + draw_px,
+                };
+                self.d2d_ctx.DrawBitmap(
+                    &bmp,
+                    Some(&dst),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
+                if let Some(badge_bmp) = badge_path
+                    .as_deref()
+                    .and_then(|p| self.load_sprite_bitmap(p))
+                {
+                    let b_sz = draw_px * 0.78;
+                    let b_dst = D2D_RECT_F {
+                        left: left + draw_px * 0.44,
+                        top: top + draw_px * 0.44,
+                        right: left + draw_px * 0.44 + b_sz,
+                        bottom: top + draw_px * 0.44 + b_sz,
+                    };
+                    self.d2d_ctx.DrawBitmap(
+                        &badge_bmp,
+                        Some(&b_dst),
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        None,
+                        None,
+                    );
+                }
+                rendered_sprite_px = Some(draw_px);
             } else {
-                [
-                    (0.0, 0.0),
-                    (0.0, 23.0),
-                    (6.2, 17.5),
-                    (10.8, 27.0),
-                    (15.0, 25.0),
-                    (10.4, 15.6),
-                    (18.5, 15.6),
-                ]
-            };
+                // Sculpted vector pointer fallback
+                let raw: [(f32, f32); 7] = if is_skydive {
+                    [
+                        (0.0, 0.0),
+                        (1.4, 24.4),
+                        (7.4, 18.4),
+                        (11.8, 27.6),
+                        (15.6, 25.8),
+                        (11.0, 16.8),
+                        (20.2, 15.6),
+                    ]
+                } else {
+                    [
+                        (0.0, 0.0),
+                        (0.0, 23.0),
+                        (6.2, 17.5),
+                        (10.8, 27.0),
+                        (15.0, 25.0),
+                        (10.4, 15.6),
+                        (18.5, 15.6),
+                    ]
+                };
 
-            let map_pt = |lx: f32, ly: f32, ox: f32, oy: f32| {
-                v2(
-                    px + ox + (lx * ca - ly * sa) * sc,
-                    py + oy + (lx * sa + ly * ca) * sc,
-                )
-            };
+                let map_pt = |lx: f32, ly: f32, ox: f32, oy: f32| {
+                    v2(
+                        px + ox + (lx * ca - ly * sa) * sc,
+                        py + oy + (lx * sa + ly * ca) * sc,
+                    )
+                };
 
-            // Grounded drop shadow
-            if is_skydive {
-                if let Ok(spg) = self.d2d_factory.CreatePathGeometry() {
-                    if let Ok(ssink) = spg.Open() {
-                        let sh_x = 1.6 * dpr;
-                        let sh_y = 2.6 * dpr;
-                        ssink.BeginFigure(
-                            map_pt(raw[0].0, raw[0].1, sh_x, sh_y),
-                            D2D1_FIGURE_BEGIN_FILLED,
-                        );
-                        for &(lx, ly) in &raw[1..] {
-                            ssink.AddLine(map_pt(lx, ly, sh_x, sh_y));
-                        }
-                        ssink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                        if ssink.Close().is_ok() {
-                            if let Some(shb) = self.make_brush(Rgba::from_rgba8(4, 10, 22, 132)) {
-                                self.d2d_ctx.FillGeometry(&spg, &shb, None);
+                // Grounded drop shadow
+                if is_skydive {
+                    if let Ok(spg) = self.d2d_factory.CreatePathGeometry() {
+                        if let Ok(ssink) = spg.Open() {
+                            let sh_x = 1.6 * dpr;
+                            let sh_y = 2.6 * dpr;
+                            ssink.BeginFigure(
+                                map_pt(raw[0].0, raw[0].1, sh_x, sh_y),
+                                D2D1_FIGURE_BEGIN_FILLED,
+                            );
+                            for &(lx, ly) in &raw[1..] {
+                                ssink.AddLine(map_pt(lx, ly, sh_x, sh_y));
+                            }
+                            ssink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                            if ssink.Close().is_ok() {
+                                if let Some(shb) = self.make_brush(Rgba::from_rgba8(4, 10, 22, 132))
+                                {
+                                    self.d2d_ctx.FillGeometry(&spg, &shb, None);
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Main sculpted pointer body
-            if let Ok(pg) = self.d2d_factory.CreatePathGeometry() {
-                if let Ok(sink) = pg.Open() {
-                    sink.BeginFigure(
-                        map_pt(raw[0].0, raw[0].1, 0.0, 0.0),
-                        D2D1_FIGURE_BEGIN_FILLED,
-                    );
-                    for &(lx, ly) in &raw[1..] {
-                        sink.AddLine(map_pt(lx, ly, 0.0, 0.0));
-                    }
-                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                    if sink.Close().is_ok() {
-                        if let Some(fb) = self.make_brush(accent) {
-                            self.d2d_ctx.FillGeometry(&pg, &fb, None);
+                // Main sculpted pointer body
+                if let Ok(pg) = self.d2d_factory.CreatePathGeometry() {
+                    if let Ok(sink) = pg.Open() {
+                        sink.BeginFigure(
+                            map_pt(raw[0].0, raw[0].1, 0.0, 0.0),
+                            D2D1_FIGURE_BEGIN_FILLED,
+                        );
+                        for &(lx, ly) in &raw[1..] {
+                            sink.AddLine(map_pt(lx, ly, 0.0, 0.0));
                         }
-                        let stroke_col = if is_skydive {
-                            Rgba::from_rgba8(13, 23, 40, 248) // --dcc-canvas (#0D1728)
-                        } else {
-                            Rgba::from_rgba8(10, 12, 18, 240)
-                        };
-                        if let Some(sb) = self.make_brush(stroke_col) {
-                            self.d2d_ctx.DrawGeometry(
-                                &pg,
-                                &sb,
-                                (if is_skydive { 2.1 } else { 1.8 } * dpr).max(1.2),
-                                None,
-                            );
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        if sink.Close().is_ok() {
+                            if let Some(fb) = self.make_brush(accent) {
+                                self.d2d_ctx.FillGeometry(&pg, &fb, None);
+                            }
+                            let stroke_col = if is_skydive {
+                                Rgba::from_rgba8(13, 23, 40, 248) // --dcc-canvas (#0D1728)
+                            } else {
+                                Rgba::from_rgba8(10, 12, 18, 240)
+                            };
+                            if let Some(sb) = self.make_brush(stroke_col) {
+                                self.d2d_ctx.DrawGeometry(
+                                    &pg,
+                                    &sb,
+                                    (if is_skydive { 2.1 } else { 1.8 } * dpr).max(1.2),
+                                    None,
+                                );
+                            }
                         }
                     }
                 }
-            }
 
-            // Leading-edge specular highlight for dark DCC viewports
-            if is_skydive {
-                if let Some(hl) = self.make_brush(Rgba::from_rgba8(230, 251, 255, 210)) {
-                    let style = self.make_round_style();
-                    let tip_in = map_pt(1.4, 2.6, 0.0, 0.0);
-                    self.d2d_ctx.DrawLine(
-                        tip_in,
-                        map_pt(2.4, 19.6, 0.0, 0.0),
-                        &hl,
-                        (1.1 * dpr).max(0.9),
-                        style.as_ref(),
-                    );
-                    self.d2d_ctx.DrawLine(
-                        tip_in,
-                        map_pt(16.4, 14.5, 0.0, 0.0),
-                        &hl,
-                        (1.1 * dpr).max(0.9),
-                        style.as_ref(),
-                    );
+                // Leading-edge specular highlight for dark DCC viewports
+                if is_skydive {
+                    if let Some(hl) = self.make_brush(Rgba::from_rgba8(230, 251, 255, 210)) {
+                        let style = self.make_round_style();
+                        let tip_in = map_pt(1.4, 2.6, 0.0, 0.0);
+                        self.d2d_ctx.DrawLine(
+                            tip_in,
+                            map_pt(2.4, 19.6, 0.0, 0.0),
+                            &hl,
+                            (1.1 * dpr).max(0.9),
+                            style.as_ref(),
+                        );
+                        self.d2d_ctx.DrawLine(
+                            tip_in,
+                            map_pt(16.4, 14.5, 0.0, 0.0),
+                            &hl,
+                            (1.1 * dpr).max(0.9),
+                            style.as_ref(),
+                        );
+                    }
                 }
             }
 
@@ -4070,10 +4196,13 @@ mod win {
                 let dot_space = if is_skydive { 18.0 } else { 0.0 };
                 let pw = ((text_units + dot_space + 22.0) * frame.scale * dpr)
                     .max((if is_skydive { 82.0 } else { 64.0 }) * dpr);
-                let pill_x = (px + (if is_skydive { 19.0 } else { 18.0 }) * sc)
-                    .min((self.width as f32 - pw - 6.0).max(0.0));
-                let pill_y = (py + (if is_skydive { 21.0 } else { 20.0 }) * sc)
-                    .min((self.height as f32 - ph - 6.0).max(0.0));
+                let (ox_pill, oy_pill) = if let Some(sp) = rendered_sprite_px {
+                    (sp * 0.78, sp * 0.66)
+                } else {
+                    ((if is_skydive { 19.0 } else { 18.0 }) * sc, (if is_skydive { 21.0 } else { 20.0 }) * sc)
+                };
+                let pill_x = (px + ox_pill).min((self.width as f32 - pw - 6.0).max(0.0));
+                let pill_y = (py + oy_pill).min((self.height as f32 - ph - 6.0).max(0.0));
                 if is_skydive {
                     self.draw_gpu_soft_shadow(
                         Bounds {
