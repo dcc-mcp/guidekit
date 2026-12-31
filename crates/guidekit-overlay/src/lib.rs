@@ -321,7 +321,7 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
     let thread = std::thread::Builder::new()
         .name("guidekit-gpu-overlay".into())
         .spawn(move || {
-            gpu::init_dpi_and_com();
+            gpu::init_thread_dpi_and_com();
             let monitors = gpu::enumerate_monitors();
 
             let follow_opts = WindowFollowOptions {
@@ -448,6 +448,9 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
             let mut active_dpr = 1.0_f32;
             let mut frame_started = Instant::now();
             let mut yield_until: Option<Instant> = None;
+            let mut yield_lease_id: Option<String> = None;
+            let mut consecutive_present_errors: u32 = 0;
+            const MAX_CONSECUTIVE_PRESENT_ERRORS: u32 = 5;
 
             loop {
                 overlay.pump_messages();
@@ -494,6 +497,7 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                             }
                             WireMessage::UnbindTarget => {
                                 tracker.unbind();
+                                let _ = overlay.apply_occlusion_clip(&[], 0, 0);
                                 if yield_until.is_none() {
                                     overlay.set_visible(true);
                                 }
@@ -504,6 +508,7 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                             } => {
                                 if let Some(m) = monitors.get(monitor_index) {
                                     tracker.unbind();
+                                    let _ = overlay.apply_occlusion_clip(&[], 0, 0);
                                     let w = (m.width & !1).max(16);
                                     let h = (m.height & !1).max(16);
                                     if let Ok((_, resized)) =
@@ -552,19 +557,25 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                                     }
                                 }
                             }
-                            WireMessage::YieldOverlay { ttl_ms, .. } => {
+                            WireMessage::YieldOverlay {
+                                lease_id, ttl_ms, ..
+                            } => {
                                 yield_until =
                                     Some(Instant::now() + Duration::from_millis(u64::from(ttl_ms)));
+                                yield_lease_id = Some(lease_id);
                                 close_chips.hide_all();
                                 overlay.set_gpu_opacity(0.0);
                                 overlay.set_visible(false);
                             }
-                            WireMessage::RestoreOverlay { .. } => {
-                                yield_until = None;
-                                if !tracker.hidden_by_target {
-                                    overlay.set_visible(true);
+                            WireMessage::RestoreOverlay { lease_id } => {
+                                if yield_lease_id.as_deref() == Some(lease_id.as_str()) {
+                                    yield_until = None;
+                                    yield_lease_id = None;
+                                    if !tracker.hidden_by_target {
+                                        overlay.set_visible(true);
+                                    }
+                                    overlay.set_gpu_opacity(1.0);
                                 }
-                                overlay.set_gpu_opacity(1.0);
                             }
                             WireMessage::SetCapture { capture } => {
                                 overlay.set_capture_hint(capture);
@@ -578,6 +589,7 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                 if let Some(deadline) = yield_until {
                     if Instant::now() >= deadline {
                         yield_until = None;
+                        yield_lease_id = None;
                         if !tracker.hidden_by_target {
                             overlay.set_visible(true);
                         }
@@ -606,6 +618,7 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                 match tracker.step(&mut overlay, &mut width, &mut height) {
                     Ok(TrackStep::Exited) => {
                         close_chips.hide_all();
+                        let _ = overlay.apply_occlusion_clip(&[], 0, 0);
                         if tracker.options.auto_clear_on_exit {
                             active_frame = None;
                             active_hud = None;
@@ -653,23 +666,27 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                 } else {
                     (Default::default(), Default::default())
                 };
-                if overlay
-                    .present_gpu_frame(
-                        &inc.pre_board,
-                        pd,
-                        &inc.on_board,
-                        bd,
-                        active_frame.as_ref(),
-                        elapsed_s,
-                        active_dpr,
-                        active_hud.as_deref(),
-                        inc.active_eraser_tip(elapsed_s),
-                        true,
-                        None,
-                    )
-                    .is_err()
-                {
-                    std::thread::sleep(Duration::from_millis(16));
+                match overlay.present_gpu_frame(
+                    &inc.pre_board,
+                    pd,
+                    &inc.on_board,
+                    bd,
+                    active_frame.as_ref(),
+                    elapsed_s,
+                    active_dpr,
+                    active_hud.as_deref(),
+                    inc.active_eraser_tip(elapsed_s),
+                    true,
+                    None,
+                ) {
+                    Ok(()) => consecutive_present_errors = 0,
+                    Err(_) => {
+                        consecutive_present_errors += 1;
+                        if consecutive_present_errors >= MAX_CONSECUTIVE_PRESENT_ERRORS {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(16));
+                    }
                 }
             }
 

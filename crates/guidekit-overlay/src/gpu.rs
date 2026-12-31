@@ -89,12 +89,15 @@ mod win {
     };
     use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
+    };
     use windows::Win32::System::Threading::{
         GetCurrentProcessId, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        SetThreadDpiAwarenessContext,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GW_HWNDNEXT,
@@ -119,6 +122,21 @@ mod win {
 
     static REGISTER_CLASS: Once = Once::new();
     static CLOSE_CHIP_DISMISS_MAP: OnceLock<Mutex<CloseChipDismissMap>> = OnceLock::new();
+
+    fn overlay_module_handle() -> Result<windows::Win32::Foundation::HMODULE, String> {
+        let mut hinst = windows::Win32::Foundation::HMODULE::default();
+        unsafe {
+            // Pin the module containing `overlay_wnd_proc` so host DLL unload/reload
+            // cannot leave registered window classes pointing at unmapped code.
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                PCWSTR(overlay_wnd_proc as *const () as *const u16),
+                &mut hinst,
+            )
+            .map_err(|e| format!("GetModuleHandleExW: {e}"))?;
+        }
+        Ok(hinst)
+    }
 
     fn close_chip_map() -> &'static Mutex<CloseChipDismissMap> {
         CLOSE_CHIP_DISMISS_MAP.get_or_init(|| Mutex::new(HashMap::new()))
@@ -371,7 +389,7 @@ mod win {
                         }
                     }
                 }
-                let Ok(hinst) = GetModuleHandleW(None) else {
+                let Ok(hinst) = overlay_module_handle() else {
                     return;
                 };
                 for (id, rect) in desired {
@@ -437,6 +455,13 @@ mod win {
     pub fn init_dpi_and_com() {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+    }
+
+    pub fn init_thread_dpi_and_com() {
+        unsafe {
+            let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
     }
@@ -1040,11 +1065,11 @@ mod win {
             visible: bool,
             topmost: bool,
         ) -> Result<Self, String> {
-            init_dpi_and_com();
+            init_thread_dpi_and_com();
             let width = width.max(16);
             let height = height.max(16);
             unsafe {
-                let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
+                let hinst = overlay_module_handle()?;
                 REGISTER_CLASS.call_once(|| {
                     let wc = WNDCLASSW {
                         lpfnWndProc: Some(overlay_wnd_proc),
