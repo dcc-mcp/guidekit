@@ -16,102 +16,102 @@ mod win {
     use guidekit::agent::CaptureHint;
     use guidekit::ink::selection_handle_rects;
     use guidekit::physics::{
-        SKYDIVE_SPRING_ALPHA, SKYDIVE_SPRING_OMEGA_D, critically_damped_ease, spring_pop_scale,
+        critically_damped_ease, spring_pop_scale, SKYDIVE_SPRING_ALPHA, SKYDIVE_SPRING_OMEGA_D,
     };
     use guidekit::presentation::{
-        Bounds, NoteAppearance, Placement, Point, PointerState, RenderFrame, RenderedMark,
-        StatusPillVariant, TextAlign, TextFont, WhiteboardPaper,
+        Bounds, NoteAppearance, Placement, Point, PointerState, PointerTreatment, RenderFrame,
+        RenderedMark, StatusPillVariant, TextAlign, TextFont, WhiteboardPaper,
     };
     use guidekit::raster::{
-        ActiveEraserTip, DirtyRect, PixelFormat, RasterBuffer, Rgba, callout_pill_layout,
+        callout_pill_layout, ActiveEraserTip, DirtyRect, PixelFormat, RasterBuffer, Rgba,
     };
     use std::collections::HashMap;
     use std::f64::consts::TAU;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use std::sync::{Mutex, Once, OnceLock, mpsc};
+    use std::sync::{mpsc, Mutex, Once, OnceLock};
+    use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
-        COLORREF, CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+        CloseHandle, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Direct2D::Common::{
-        D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
-        D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
-        D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+        D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+        D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U,
     };
     use windows::Win32::Graphics::Direct2D::{
-        D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET,
-        D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
-        D2D1_COMBINE_MODE_EXCLUDE, D2D1_DASH_STYLE_CUSTOM, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-        D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-        D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-        D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
-        D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1_UNIT_MODE_PIXELS, D2D1CreateFactory, ID2D1Bitmap1,
-        ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1Geometry, ID2D1SolidColorBrush,
-        ID2D1StrokeStyle,
+        D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
+        ID2D1Geometry, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+        D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE,
+        D2D1_DASH_STYLE_CUSTOM, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE,
+        D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR,
+        D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1,
+        D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+        D2D1_UNIT_MODE_PIXELS,
     };
     use windows::Win32::Graphics::Direct3D::{
         D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_11_1,
     };
     use windows::Win32::Graphics::Direct3D11::{
-        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
-        D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
+        D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     };
     use windows::Win32::Graphics::DirectComposition::{
         DCompositionCreateDevice, IDCompositionDevice, IDCompositionEffectGroup,
         IDCompositionTarget, IDCompositionVisual,
     };
     use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-        DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT,
-        DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT_CENTER,
-        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWriteCreateFactory,
-        IDWriteFactory, IDWriteTextFormat,
+        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+        DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+        DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+        DWRITE_TEXT_ALIGNMENT_TRAILING,
     };
-    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
     };
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+        CreateDXGIFactory2, IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGISurface,
+        IDXGISwapChain1, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH,
         DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-        DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGISurface,
-        IDXGISwapChain1,
+        DXGI_USAGE_RENDER_TARGET_OUTPUT,
     };
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CombineRgn, CreateCompatibleDC,
-        CreateDIBSection, CreateRectRgn, CreateRoundRectRgn, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW, HBITMAP, HDC, HMONITOR,
-        MONITORINFO, RGN_DIFF, ReleaseDC, SelectObject, SetWindowRgn,
+        ClientToScreen, CombineRgn, CreateCompatibleDC, CreateDIBSection, CreateRectRgn,
+        CreateRoundRectRgn, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW,
+        ReleaseDC, SelectObject, SetWindowRgn, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, HBITMAP, HDC, HMONITOR, MONITORINFO, RGN_DIFF,
     };
-    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::LibraryLoader::{
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
+        GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN,
     };
     use windows::Win32::System::Threading::{
         GetCurrentProcessId, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
-        SetThreadDpiAwarenessContext,
+        SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GW_HWNDNEXT,
-        GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
-        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_NOTOPMOST,
-        HWND_TOP, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, LWA_ALPHA,
-        MONITORINFOF_PRIMARY, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_HIDE,
-        SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos,
-        ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
+        GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
+        RegisterClassW, SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos,
+        ShowWindow, TranslateMessage, GWL_EXSTYLE, GW_HWNDNEXT, GW_HWNDPREV, GW_OWNER,
+        HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LWA_ALPHA, MONITORINFOF_PRIMARY,
+        MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+        SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
-    use windows::core::{BOOL, HSTRING, Interface, PCWSTR, w};
     use windows_numerics::Vector2;
 
     const OVERLAY_CLASS: PCWSTR = w!("GuideKitDCompOverlayClass");
@@ -1051,6 +1051,7 @@ mod win {
         _dcomp_visual: IDCompositionVisual,
         effect_group: IDCompositionEffectGroup,
         dwrite: IDWriteFactory,
+        pointer_trails: HashMap<String, Vec<(f32, f32)>>,
         pub adapter_name: String,
         pub dirty_pixels_uploaded: u64,
         pub full_pixels_budget: u64,
@@ -1265,6 +1266,7 @@ mod win {
                     _dcomp_visual: dcomp_visual,
                     effect_group,
                     dwrite,
+                    pointer_trails: HashMap::new(),
                     adapter_name,
                     dirty_pixels_uploaded: 0,
                     full_pixels_budget: 0,
@@ -1617,6 +1619,7 @@ mod win {
             readback_bgra: Option<&mut Vec<u8>>,
         ) -> Result<(), String> {
             self.full_pixels_budget += u64::from(self.width) * u64::from(self.height);
+            self.update_pointer_trails(frame, dpr);
 
             unsafe {
                 let pb = self.pre_ink_bitmap.clone();
@@ -1704,6 +1707,13 @@ mod win {
 
                     // Pass 5: Crisp DirectWrite typography on top of everything.
                     self.draw_typography(f, elapsed_s, dpr);
+
+                    // Pass 5.5: Companion pointer always floats cleanly above wet ink & cards.
+                    for item in &f.items {
+                        if matches!(item, RenderedMark::Pointer { .. }) {
+                            self.draw_gpu_pointer(f, item, elapsed_s, dpr);
+                        }
+                    }
 
                     // Pass 6: Tactile tilted pink/white rubber eraser head while erasing!
                     if let Some(tip) = eraser_tip {
@@ -3642,99 +3652,8 @@ mod win {
                         );
                     }
                 }
-                RenderedMark::Pointer {
-                    position,
-                    angle,
-                    color,
-                    state,
-                    label,
-                    ..
-                } => {
-                    let sc = frame.scale
-                        * dpr
-                        * if matches!(state, PointerState::Press) {
-                            0.91
-                        } else {
-                            1.0
-                        };
-                    let rad = angle.to_radians();
-                    let (sa, ca) = rad.sin_cos();
-                    let raw = [
-                        (0.0_f32, 0.0_f32),
-                        (0.0, 23.0),
-                        (6.2, 17.5),
-                        (10.8, 27.0),
-                        (15.0, 25.0),
-                        (10.4, 15.6),
-                        (18.5, 15.6),
-                    ];
-                    if let Ok(pg) = self.d2d_factory.CreatePathGeometry() {
-                        if let Ok(sink) = pg.Open() {
-                            let pt = |lx: f32, ly: f32| {
-                                v2(
-                                    position.x * dpr + (lx * ca - ly * sa) * sc,
-                                    position.y * dpr + (lx * sa + ly * ca) * sc,
-                                )
-                            };
-                            sink.BeginFigure(pt(raw[0].0, raw[0].1), D2D1_FIGURE_BEGIN_FILLED);
-                            for &(lx, ly) in &raw[1..] {
-                                sink.AddLine(pt(lx, ly));
-                            }
-                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                            if sink.Close().is_ok() {
-                                if let Some(fb) = self.make_brush(Rgba::from_hex(color, 1.0)) {
-                                    self.d2d_ctx.FillGeometry(&pg, &fb, None);
-                                }
-                                if let Some(sb) = self.make_brush(Rgba::from_rgba8(10, 12, 18, 240))
-                                {
-                                    self.d2d_ctx
-                                        .DrawGeometry(&pg, &sb, (1.8 * dpr).max(1.2), None);
-                                }
-                            }
-                        }
-                    }
-                    if let Some(txt) = label {
-                        let ph = 24.0 * frame.scale * dpr;
-                        let pw = ((txt.chars().count() as f32 * 7.6 + 18.0) * frame.scale * dpr)
-                            .max(64.0 * dpr);
-                        let px = (position.x * dpr + 18.0 * sc)
-                            .min((self.width as f32 - pw - 6.0).max(0.0));
-                        let py = (position.y * dpr + 20.0 * sc)
-                            .min((self.height as f32 - ph - 6.0).max(0.0));
-                        let prr = D2D1_ROUNDED_RECT {
-                            rect: D2D_RECT_F {
-                                left: px,
-                                top: py,
-                                right: px + pw,
-                                bottom: py + ph,
-                            },
-                            radiusX: ph * 0.5,
-                            radiusY: ph * 0.5,
-                        };
-                        if let (Some(bg), Some(bd), Some(fg), Some(fmt)) = (
-                            self.make_brush(Rgba::from_rgba8(16, 20, 30, 236)),
-                            self.make_brush(Rgba::from_hex(color, 0.78)),
-                            self.make_brush(Rgba::WHITE),
-                            self.make_format_centered("Segoe UI", 12.0 * frame.scale * dpr, true),
-                        ) {
-                            self.d2d_ctx.FillRoundedRectangle(&prr, &bg);
-                            self.d2d_ctx.DrawRoundedRectangle(
-                                &prr,
-                                &bd,
-                                (1.1 * dpr).max(1.0),
-                                None,
-                            );
-                            let wide: Vec<u16> = txt.encode_utf16().collect();
-                            self.d2d_ctx.DrawText(
-                                &wide,
-                                &fmt,
-                                &prr.rect,
-                                &fg,
-                                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                DWRITE_MEASURING_MODE_NATURAL,
-                            );
-                        }
-                    }
+                RenderedMark::Pointer { .. } => {
+                    // Rendered in Pass 5.5 via `draw_gpu_pointer` above ink & typography.
                 }
                 RenderedMark::Brush {
                     segments,
@@ -3787,6 +3706,465 @@ mod win {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        fn update_pointer_trails(&mut self, frame: Option<&RenderFrame>, dpr: f32) {
+            let Some(f) = frame else {
+                self.pointer_trails.clear();
+                return;
+            };
+            let mut active: Vec<String> = Vec::new();
+            let min_step = (3.0 * dpr).max(2.0);
+            let max_jump = (360.0 * dpr).max(160.0);
+            for item in &f.items {
+                if let RenderedMark::Pointer {
+                    id,
+                    position,
+                    trail,
+                    ..
+                } = item
+                {
+                    if *trail == Some(true) {
+                        active.push(id.clone());
+                        let pt = (position.x * dpr, position.y * dpr);
+                        let entry = self.pointer_trails.entry(id.clone()).or_default();
+                        if let Some(&(lx, ly)) = entry.last() {
+                            let dist = (pt.0 - lx).hypot(pt.1 - ly);
+                            if dist > max_jump {
+                                entry.clear();
+                                entry.push(pt);
+                            } else if dist >= min_step {
+                                entry.push(pt);
+                            }
+                        } else {
+                            entry.push(pt);
+                        }
+                        while entry.len() > 8 {
+                            entry.remove(0);
+                        }
+                    } else {
+                        self.pointer_trails.remove(id);
+                    }
+                }
+            }
+            self.pointer_trails
+                .retain(|k, _| active.iter().any(|a| a == k));
+        }
+
+        unsafe fn draw_gpu_pointer(
+            &self,
+            frame: &RenderFrame,
+            item: &RenderedMark,
+            elapsed_s: f64,
+            dpr: f32,
+        ) {
+            let RenderedMark::Pointer {
+                id,
+                position,
+                angle,
+                color,
+                state,
+                label,
+                treatment,
+                trail,
+                smear,
+                ..
+            } = item
+            else {
+                return;
+            };
+
+            let is_skydive = matches!(treatment, Some(PointerTreatment::Skydive));
+            let px = position.x * dpr;
+            let py = position.y * dpr;
+            let base_scale = if is_skydive { 1.18 } else { 1.0 };
+            let press_mul = match state {
+                PointerState::Press => 0.90,
+                PointerState::Drag => 1.04,
+                PointerState::Hover => 1.0,
+            };
+            let sc = frame.scale * dpr * base_scale * press_mul;
+            let rad = angle.to_radians();
+            let (sa, ca) = rad.sin_cos();
+
+            // Studio semantic color tokens for the Skydive companion cursor:
+            // Hover = Action Cyan (#57D4F3), Drag = Hover Cyan (#83E2F9), Press = Emerald (#59DDB1).
+            let accent = if is_skydive {
+                match state {
+                    PointerState::Press => Rgba::from_rgba8(89, 221, 177, 255),
+                    PointerState::Drag => Rgba::from_rgba8(131, 226, 249, 255),
+                    PointerState::Hover => Rgba::from_rgba8(87, 212, 243, 255),
+                }
+            } else {
+                Rgba::from_hex(color, 1.0)
+            };
+
+            // 1. Comet motion trail & velocity smear (when enabled)
+            if *trail == Some(true) {
+                if let Some(pts) = self.pointer_trails.get(id) {
+                    if pts.len() >= 2 {
+                        let style = self.make_round_style();
+                        let n = pts.len();
+                        for (idx, pair) in pts.windows(2).enumerate() {
+                            let t = (idx + 1) as f32 / n as f32;
+                            let alpha = (0.04 + 0.30 * t * t).clamp(0.02, 0.38);
+                            let width = (2.0 + 5.2 * t) * frame.scale * dpr;
+                            if let Some(tb) = self.make_brush(accent.with_alpha(alpha)) {
+                                self.d2d_ctx.DrawLine(
+                                    v2(pair[0].0, pair[0].1),
+                                    v2(pair[1].0, pair[1].1),
+                                    &tb,
+                                    width,
+                                    style.as_ref(),
+                                );
+                            }
+                        }
+                        if *smear == Some(true) {
+                            if let Some(&(lx, ly)) = pts.last() {
+                                let seg_len = (px - lx).hypot(py - ly);
+                                if seg_len >= 2.0 * dpr {
+                                    if let Some(sb) = self.make_brush(accent.with_alpha(0.32)) {
+                                        self.d2d_ctx.DrawLine(
+                                            v2(lx, ly),
+                                            v2(px, py),
+                                            &sb,
+                                            (6.4 * frame.scale * dpr).max(2.0),
+                                            style.as_ref(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if is_skydive {
+                let pulse = 0.5 + 0.5 * (elapsed_s * 6.4).sin() as f32;
+                // 2. Ambient dual-layer luminous aura behind pointer body (distinct from OS arrow)
+                let aura_x = px + (8.5 * ca - 12.5 * sa) * sc;
+                let aura_y = py + (8.5 * sa + 12.5 * ca) * sc;
+                if let Some(outer) = self.make_brush(accent.with_alpha(0.11)) {
+                    self.d2d_ctx.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: v2(aura_x, aura_y),
+                            radiusX: 22.0 * sc,
+                            radiusY: 22.0 * sc,
+                        },
+                        &outer,
+                    );
+                }
+                if let Some(inner) = self.make_brush(accent.with_alpha(0.18)) {
+                    self.d2d_ctx.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: v2(aura_x, aura_y),
+                            radiusX: 12.5 * sc,
+                            radiusY: 12.5 * sc,
+                        },
+                        &inner,
+                    );
+                }
+
+                // 3. Precision hotspot contact ring right at (px, py)
+                match state {
+                    PointerState::Press => {
+                        let r = (10.5 + 3.2 * pulse) * frame.scale * dpr;
+                        if let Some(fb) = self.make_brush(accent.with_alpha(0.22)) {
+                            self.d2d_ctx.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(px, py),
+                                    radiusX: r,
+                                    radiusY: r,
+                                },
+                                &fb,
+                            );
+                        }
+                        if let Some(sb) = self.make_brush(accent.with_alpha(0.95)) {
+                            self.d2d_ctx.DrawEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(px, py),
+                                    radiusX: r,
+                                    radiusY: r,
+                                },
+                                &sb,
+                                (2.1 * dpr).max(1.4),
+                                None,
+                            );
+                        }
+                    }
+                    PointerState::Drag => {
+                        let r = (12.0 + 1.5 * pulse) * frame.scale * dpr;
+                        if let Some(fb) = self.make_brush(accent.with_alpha(0.15)) {
+                            self.d2d_ctx.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(px, py),
+                                    radiusX: r,
+                                    radiusY: r,
+                                },
+                                &fb,
+                            );
+                        }
+                        if let Some(sb) = self.make_brush(accent.with_alpha(0.90)) {
+                            self.d2d_ctx.DrawEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(px, py),
+                                    radiusX: r,
+                                    radiusY: r,
+                                },
+                                &sb,
+                                (1.9 * dpr).max(1.3),
+                                None,
+                            );
+                        }
+                    }
+                    PointerState::Hover => {
+                        let r = 4.6 * frame.scale * dpr;
+                        if let Some(sb) = self.make_brush(Rgba::from_rgba8(230, 251, 255, 148)) {
+                            self.d2d_ctx.DrawEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(px, py),
+                                    radiusX: r,
+                                    radiusY: r,
+                                },
+                                &sb,
+                                (1.15 * dpr).max(1.0),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+
+            // 4. Sculpted pointer geometry (distinct aerodynamic silhouette in Skydive mode)
+            let raw: [(f32, f32); 7] = if is_skydive {
+                [
+                    (0.0, 0.0),
+                    (1.4, 24.4),
+                    (7.4, 18.4),
+                    (11.8, 27.6),
+                    (15.6, 25.8),
+                    (11.0, 16.8),
+                    (20.2, 15.6),
+                ]
+            } else {
+                [
+                    (0.0, 0.0),
+                    (0.0, 23.0),
+                    (6.2, 17.5),
+                    (10.8, 27.0),
+                    (15.0, 25.0),
+                    (10.4, 15.6),
+                    (18.5, 15.6),
+                ]
+            };
+
+            let map_pt = |lx: f32, ly: f32, ox: f32, oy: f32| {
+                v2(
+                    px + ox + (lx * ca - ly * sa) * sc,
+                    py + oy + (lx * sa + ly * ca) * sc,
+                )
+            };
+
+            // Grounded drop shadow
+            if is_skydive {
+                if let Ok(spg) = self.d2d_factory.CreatePathGeometry() {
+                    if let Ok(ssink) = spg.Open() {
+                        let sh_x = 1.6 * dpr;
+                        let sh_y = 2.6 * dpr;
+                        ssink.BeginFigure(
+                            map_pt(raw[0].0, raw[0].1, sh_x, sh_y),
+                            D2D1_FIGURE_BEGIN_FILLED,
+                        );
+                        for &(lx, ly) in &raw[1..] {
+                            ssink.AddLine(map_pt(lx, ly, sh_x, sh_y));
+                        }
+                        ssink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        if ssink.Close().is_ok() {
+                            if let Some(shb) = self.make_brush(Rgba::from_rgba8(4, 10, 22, 132)) {
+                                self.d2d_ctx.FillGeometry(&spg, &shb, None);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main sculpted pointer body
+            if let Ok(pg) = self.d2d_factory.CreatePathGeometry() {
+                if let Ok(sink) = pg.Open() {
+                    sink.BeginFigure(
+                        map_pt(raw[0].0, raw[0].1, 0.0, 0.0),
+                        D2D1_FIGURE_BEGIN_FILLED,
+                    );
+                    for &(lx, ly) in &raw[1..] {
+                        sink.AddLine(map_pt(lx, ly, 0.0, 0.0));
+                    }
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    if sink.Close().is_ok() {
+                        if let Some(fb) = self.make_brush(accent) {
+                            self.d2d_ctx.FillGeometry(&pg, &fb, None);
+                        }
+                        let stroke_col = if is_skydive {
+                            Rgba::from_rgba8(13, 23, 40, 248) // --dcc-canvas (#0D1728)
+                        } else {
+                            Rgba::from_rgba8(10, 12, 18, 240)
+                        };
+                        if let Some(sb) = self.make_brush(stroke_col) {
+                            self.d2d_ctx.DrawGeometry(
+                                &pg,
+                                &sb,
+                                (if is_skydive { 2.1 } else { 1.8 } * dpr).max(1.2),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Leading-edge specular highlight for dark DCC viewports
+            if is_skydive {
+                if let Some(hl) = self.make_brush(Rgba::from_rgba8(230, 251, 255, 210)) {
+                    let style = self.make_round_style();
+                    let tip_in = map_pt(1.4, 2.6, 0.0, 0.0);
+                    self.d2d_ctx.DrawLine(
+                        tip_in,
+                        map_pt(2.4, 19.6, 0.0, 0.0),
+                        &hl,
+                        (1.1 * dpr).max(0.9),
+                        style.as_ref(),
+                    );
+                    self.d2d_ctx.DrawLine(
+                        tip_in,
+                        map_pt(16.4, 14.5, 0.0, 0.0),
+                        &hl,
+                        (1.1 * dpr).max(0.9),
+                        style.as_ref(),
+                    );
+                }
+            }
+
+            // 5. Frosted Studio Companion Role Capsule (CJK-aware width)
+            if let Some(txt) = label {
+                let text_units: f32 = txt
+                    .chars()
+                    .map(|c| if c.is_ascii() { 7.5 } else { 13.4 })
+                    .sum();
+                let ph = (if is_skydive { 26.0 } else { 24.0 }) * frame.scale * dpr;
+                let dot_space = if is_skydive { 18.0 } else { 0.0 };
+                let pw = ((text_units + dot_space + 22.0) * frame.scale * dpr)
+                    .max((if is_skydive { 82.0 } else { 64.0 }) * dpr);
+                let pill_x = (px + (if is_skydive { 19.0 } else { 18.0 }) * sc)
+                    .min((self.width as f32 - pw - 6.0).max(0.0));
+                let pill_y = (py + (if is_skydive { 21.0 } else { 20.0 }) * sc)
+                    .min((self.height as f32 - ph - 6.0).max(0.0));
+                if is_skydive {
+                    self.draw_gpu_soft_shadow(
+                        Bounds {
+                            x: pill_x,
+                            y: pill_y,
+                            width: pw,
+                            height: ph,
+                        },
+                        ph * 0.5,
+                        10.0 * dpr,
+                        0.72,
+                    );
+                }
+                let prr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: pill_x,
+                        top: pill_y,
+                        right: pill_x + pw,
+                        bottom: pill_y + ph,
+                    },
+                    radiusX: ph * 0.5,
+                    radiusY: ph * 0.5,
+                };
+                let bg_col = if is_skydive {
+                    Rgba::from_rgba8(13, 23, 40, 238) // Studio --dcc-canvas glass
+                } else {
+                    Rgba::from_rgba8(16, 20, 30, 236)
+                };
+                let fg_col = if is_skydive {
+                    Rgba::from_rgba8(241, 247, 252, 255) // Studio --dcc-text (#F1F7FC)
+                } else {
+                    Rgba::WHITE
+                };
+                if let (Some(bg), Some(bd), Some(fg), Some(fmt)) = (
+                    self.make_brush(bg_col),
+                    self.make_brush(accent.with_alpha(if is_skydive { 0.84 } else { 0.78 })),
+                    self.make_brush(fg_col),
+                    self.make_format_centered("Segoe UI", 12.0 * frame.scale * dpr, true),
+                ) {
+                    self.d2d_ctx.FillRoundedRectangle(&prr, &bg);
+                    self.d2d_ctx.DrawRoundedRectangle(
+                        &prr,
+                        &bd,
+                        (if is_skydive { 1.25 } else { 1.1 } * dpr).max(1.0),
+                        None,
+                    );
+                    if is_skydive {
+                        // Subtle top glass catchlight
+                        if let Some(cap) = self.make_brush(Rgba::from_rgba8(255, 255, 255, 36)) {
+                            self.d2d_ctx.DrawLine(
+                                v2(pill_x + ph * 0.48, pill_y + 1.2 * dpr),
+                                v2(pill_x + pw - ph * 0.48, pill_y + 1.2 * dpr),
+                                &cap,
+                                (1.0 * dpr).max(0.8),
+                                None,
+                            );
+                        }
+                        // Live pulsing status dot inside the pill
+                        let dot_x = pill_x + 12.5 * frame.scale * dpr;
+                        let dot_y = pill_y + ph * 0.5;
+                        let dot_pulse = 0.82 + 0.18 * (elapsed_s * 5.2).sin() as f32;
+                        if let Some(dh) = self.make_brush(accent.with_alpha(0.30)) {
+                            self.d2d_ctx.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(dot_x, dot_y),
+                                    radiusX: 5.4 * frame.scale * dpr * dot_pulse,
+                                    radiusY: 5.4 * frame.scale * dpr * dot_pulse,
+                                },
+                                &dh,
+                            );
+                        }
+                        if let Some(dc) = self.make_brush(accent) {
+                            self.d2d_ctx.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(dot_x, dot_y),
+                                    radiusX: 3.1 * frame.scale * dpr,
+                                    radiusY: 3.1 * frame.scale * dpr,
+                                },
+                                &dc,
+                            );
+                        }
+                    }
+                    let text_rect = D2D_RECT_F {
+                        left: pill_x
+                            + if is_skydive {
+                                16.0 * frame.scale * dpr
+                            } else {
+                                0.0
+                            },
+                        top: pill_y,
+                        right: pill_x + pw
+                            - if is_skydive {
+                                4.0 * frame.scale * dpr
+                            } else {
+                                0.0
+                            },
+                        bottom: pill_y + ph,
+                    };
+                    let wide: Vec<u16> = txt.encode_utf16().collect();
+                    self.d2d_ctx.DrawText(
+                        &wide,
+                        &fmt,
+                        &text_rect,
+                        &fg,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
             }
         }
 
