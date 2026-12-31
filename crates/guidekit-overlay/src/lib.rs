@@ -286,11 +286,8 @@ impl TargetTracker {
                 *height = target_h;
                 Ok(TrackStep::Active { resized })
             }
-            gpu::TargetStatus::Hidden { .. } => {
-                if self.options.follow_visibility
-                    || self.options.hide_when_unfocused
-                    || self.options.hide_when_occluded
-                {
+            gpu::TargetStatus::Hidden { reason } => {
+                if should_hide_for_reason(self.options, reason) {
                     if !self.hidden_by_target {
                         self.hidden_by_target = true;
                         overlay.set_visible(false);
@@ -368,8 +365,10 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                                 std::thread::sleep(Duration::from_millis(30));
                             }
                             gpu::TargetStatus::Exited => {
-                                init_visible = false;
-                                break (100, 100, 1280, 720);
+                                let _ = ready_tx.send(Err(format!(
+                                    "bound target (pid={init_pid:?}, hwnd={init_hwnd:?}) is not running"
+                                )));
+                                return;
                             }
                         }
                     }
@@ -449,8 +448,8 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
             let mut frame_started = Instant::now();
             let mut yield_until: Option<Instant> = None;
             let mut yield_lease_id: Option<String> = None;
-            let mut consecutive_present_errors: u32 = 0;
-            const MAX_CONSECUTIVE_PRESENT_ERRORS: u32 = 5;
+            let mut consecutive_frame_errors: u32 = 0;
+            const MAX_CONSECUTIVE_FRAME_ERRORS: u32 = 5;
 
             loop {
                 overlay.pump_messages();
@@ -620,6 +619,7 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                         close_chips.hide_all();
                         let _ = overlay.apply_occlusion_clip(&[], 0, 0);
                         if tracker.options.auto_clear_on_exit {
+                            surface_boards.remove(&active_surface_id);
                             active_frame = None;
                             active_hud = None;
                             inc.clear();
@@ -645,6 +645,10 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                         }
                     }
                     Err(_) => {
+                        consecutive_frame_errors += 1;
+                        if consecutive_frame_errors >= MAX_CONSECUTIVE_FRAME_ERRORS {
+                            break;
+                        }
                         std::thread::sleep(Duration::from_millis(16));
                         continue;
                     }
@@ -679,10 +683,10 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
                     true,
                     None,
                 ) {
-                    Ok(()) => consecutive_present_errors = 0,
+                    Ok(()) => consecutive_frame_errors = 0,
                     Err(_) => {
-                        consecutive_present_errors += 1;
-                        if consecutive_present_errors >= MAX_CONSECUTIVE_PRESENT_ERRORS {
+                        consecutive_frame_errors += 1;
+                        if consecutive_frame_errors >= MAX_CONSECUTIVE_FRAME_ERRORS {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(16));
@@ -703,4 +707,69 @@ fn start_windows(config: EmbeddedOverlayConfig) -> Result<EmbeddedOverlay, Strin
         info,
         thread: Some(thread),
     })
+}
+
+#[cfg(any(windows, test))]
+fn should_hide_for_reason(options: WindowFollowOptions, reason: &str) -> bool {
+    match reason {
+        "occluded" => options.hide_when_occluded,
+        "unfocused" => options.hide_when_unfocused,
+        "unbound" | "no_visible_window" => false,
+        _ => options.follow_visibility,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_off() -> WindowFollowOptions {
+        WindowFollowOptions {
+            follow_move: false,
+            follow_resize: false,
+            follow_visibility: false,
+            follow_z_order: false,
+            hide_when_unfocused: false,
+            hide_when_occluded: false,
+            auto_clear_on_exit: false,
+        }
+    }
+
+    #[test]
+    fn hidden_reason_respects_matching_policy_only() {
+        let occlusion_only = WindowFollowOptions {
+            hide_when_occluded: true,
+            ..all_off()
+        };
+        assert!(should_hide_for_reason(occlusion_only, "occluded"));
+        assert!(!should_hide_for_reason(occlusion_only, "no_visible_window"));
+        assert!(!should_hide_for_reason(occlusion_only, "minimized"));
+        assert!(!should_hide_for_reason(occlusion_only, "cloaked"));
+        assert!(!should_hide_for_reason(occlusion_only, "unfocused"));
+        assert!(!should_hide_for_reason(occlusion_only, "unbound"));
+
+        let focus_only = WindowFollowOptions {
+            hide_when_unfocused: true,
+            ..all_off()
+        };
+        assert!(should_hide_for_reason(focus_only, "unfocused"));
+        assert!(!should_hide_for_reason(focus_only, "occluded"));
+        assert!(!should_hide_for_reason(focus_only, "minimized"));
+        assert!(!should_hide_for_reason(focus_only, "no_visible_window"));
+
+        let visibility_only = WindowFollowOptions {
+            follow_visibility: true,
+            ..all_off()
+        };
+        assert!(should_hide_for_reason(visibility_only, "minimized"));
+        assert!(should_hide_for_reason(visibility_only, "cloaked"));
+        assert!(should_hide_for_reason(visibility_only, "invisible"));
+        assert!(should_hide_for_reason(visibility_only, "zero_size"));
+        assert!(!should_hide_for_reason(visibility_only, "occluded"));
+        assert!(!should_hide_for_reason(visibility_only, "unfocused"));
+        assert!(!should_hide_for_reason(
+            visibility_only,
+            "no_visible_window"
+        ));
+    }
 }
