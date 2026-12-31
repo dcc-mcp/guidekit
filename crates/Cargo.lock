@@ -61,6 +61,7 @@ name = "guidekit-ffi"
 version = "0.1.0"
 dependencies = [
  "guidekit",
+ "guidekit-overlay",
  "serde_json",
 ]
 
