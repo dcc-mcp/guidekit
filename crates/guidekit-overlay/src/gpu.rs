@@ -1051,7 +1051,7 @@ mod win {
         _dcomp_visual: IDCompositionVisual,
         effect_group: IDCompositionEffectGroup,
         dwrite: IDWriteFactory,
-        pointer_trails: HashMap<String, Vec<(f32, f32)>>,
+        pointer_trails: HashMap<String, Vec<(f32, f32, f64)>>,
         pub adapter_name: String,
         pub dirty_pixels_uploaded: u64,
         pub full_pixels_budget: u64,
@@ -1619,7 +1619,7 @@ mod win {
             readback_bgra: Option<&mut Vec<u8>>,
         ) -> Result<(), String> {
             self.full_pixels_budget += u64::from(self.width) * u64::from(self.height);
-            self.update_pointer_trails(frame, dpr);
+            self.update_pointer_trails(frame, elapsed_s);
 
             unsafe {
                 let pb = self.pre_ink_bitmap.clone();
@@ -3709,27 +3709,33 @@ mod win {
             }
         }
 
-        fn update_pointer_trails(&mut self, frame: Option<&RenderFrame>, dpr: f32) {
+        fn update_pointer_trails(&mut self, frame: Option<&RenderFrame>, elapsed_s: f64) {
             let Some(f) = frame else {
                 self.pointer_trails.clear();
                 return;
             };
+            const TRAIL_TTL_S: f64 = 0.24;
             let mut active: Vec<String> = Vec::new();
-            let min_step = (3.0 * dpr).max(2.0);
-            let max_jump = (360.0 * dpr).max(160.0);
+            let min_step = 3.0_f32;
+            let max_jump = 360.0_f32;
             for item in &f.items {
                 if let RenderedMark::Pointer {
                     id,
                     position,
                     trail,
+                    smear,
                     ..
                 } = item
                 {
-                    if *trail == Some(true) {
+                    if *trail == Some(true) || *smear == Some(true) {
                         active.push(id.clone());
-                        let pt = (position.x * dpr, position.y * dpr);
+                        let pt = (position.x, position.y, elapsed_s);
                         let entry = self.pointer_trails.entry(id.clone()).or_default();
-                        if let Some(&(lx, ly)) = entry.last() {
+                        // Expire stale points when the pointer pauses or moves slowly
+                        // (also resets cleanly if elapsed_s restarted for a new scene).
+                        entry
+                            .retain(|&(_, _, ts)| elapsed_s >= ts && elapsed_s - ts <= TRAIL_TTL_S);
+                        if let Some(&(lx, ly, _)) = entry.last() {
                             let dist = (pt.0 - lx).hypot(pt.1 - ly);
                             if dist > max_jump {
                                 entry.clear();
@@ -3800,40 +3806,48 @@ mod win {
                 Rgba::from_hex(color, 1.0)
             };
 
-            // 1. Comet motion trail & velocity smear (when enabled)
-            if *trail == Some(true) {
+            // 1. Comet motion trail & velocity smear (logical coordinates scaled by current DPR)
+            if (*trail == Some(true) || *smear == Some(true))
+                && self
+                    .pointer_trails
+                    .get(id)
+                    .is_some_and(|pts| pts.len() >= 2)
+            {
                 if let Some(pts) = self.pointer_trails.get(id) {
-                    if pts.len() >= 2 {
-                        let style = self.make_round_style();
-                        let n = pts.len();
+                    let style = self.make_round_style();
+                    let n = pts.len();
+                    if *trail == Some(true) {
                         for (idx, pair) in pts.windows(2).enumerate() {
                             let t = (idx + 1) as f32 / n as f32;
-                            let alpha = (0.04 + 0.30 * t * t).clamp(0.02, 0.38);
+                            let age =
+                                ((elapsed_s - pair[1].2).max(0.0) / 0.24).clamp(0.0, 1.0) as f32;
+                            let alpha =
+                                ((0.04 + 0.30 * t * t) * (1.0 - 0.75 * age)).clamp(0.02, 0.38);
                             let width = (2.0 + 5.2 * t) * frame.scale * dpr;
                             if let Some(tb) = self.make_brush(accent.with_alpha(alpha)) {
                                 self.d2d_ctx.DrawLine(
-                                    v2(pair[0].0, pair[0].1),
-                                    v2(pair[1].0, pair[1].1),
+                                    v2(pair[0].0 * dpr, pair[0].1 * dpr),
+                                    v2(pair[1].0 * dpr, pair[1].1 * dpr),
                                     &tb,
                                     width,
                                     style.as_ref(),
                                 );
                             }
                         }
-                        if *smear == Some(true) {
-                            if let Some(&(lx, ly)) = pts.last() {
-                                let seg_len = (px - lx).hypot(py - ly);
-                                if seg_len >= 2.0 * dpr {
-                                    if let Some(sb) = self.make_brush(accent.with_alpha(0.32)) {
-                                        self.d2d_ctx.DrawLine(
-                                            v2(lx, ly),
-                                            v2(px, py),
-                                            &sb,
-                                            (6.4 * frame.scale * dpr).max(2.0),
-                                            style.as_ref(),
-                                        );
-                                    }
-                                }
+                    }
+                    if *smear == Some(true) && n >= 2 {
+                        let prev = pts[n - 2];
+                        let (lx, ly) = (prev.0 * dpr, prev.1 * dpr);
+                        let seg_len = (px - lx).hypot(py - ly);
+                        if seg_len >= 2.0 * dpr {
+                            if let Some(sb) = self.make_brush(accent.with_alpha(0.32)) {
+                                self.d2d_ctx.DrawLine(
+                                    v2(lx, ly),
+                                    v2(px, py),
+                                    &sb,
+                                    (6.4 * frame.scale * dpr).max(2.0),
+                                    style.as_ref(),
+                                );
                             }
                         }
                     }
@@ -4090,9 +4104,14 @@ mod win {
                 } else {
                     Rgba::WHITE
                 };
+                let border_col = if is_skydive {
+                    accent.with_alpha(0.84)
+                } else {
+                    Rgba::from_hex(color, 0.78)
+                };
                 if let (Some(bg), Some(bd), Some(fg), Some(fmt)) = (
                     self.make_brush(bg_col),
-                    self.make_brush(accent.with_alpha(if is_skydive { 0.84 } else { 0.78 })),
+                    self.make_brush(border_col),
                     self.make_brush(fg_col),
                     self.make_format_centered("Segoe UI", 12.0 * frame.scale * dpr, true),
                 ) {
