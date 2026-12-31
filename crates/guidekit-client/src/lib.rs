@@ -811,6 +811,11 @@ impl SceneBuilder {
             speed_preset: Some(PointerSpeedPreset::Balanced),
             trail: Some(true),
             smear: Some(true),
+            sprite_path: None,
+            sprite_hotspot: None,
+            sprite_size: None,
+            badge_path: None,
+            accent: None,
         });
         self
     }
