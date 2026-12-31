@@ -620,8 +620,11 @@ mod win {
                     continue;
                 }
                 let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-                // Ignore click-through transparent ambient overlays that do not visually occlude.
-                if (ex & WS_EX_TRANSPARENT.0) != 0 && (ex & WS_EX_TOOLWINDOW.0) != 0 {
+                // Ignore click-through transparent ambient overlays (e.g. NVIDIA GeForce Overlay,
+                // Tauri/Electron companion pets, HUDs) that use WS_EX_TRANSPARENT + WS_EX_LAYERED/TOOLWINDOW.
+                if (ex & WS_EX_TRANSPARENT.0) != 0
+                    && ((ex & WS_EX_TOOLWINDOW.0) != 0 || (ex & WS_EX_LAYERED.0) != 0)
+                {
                     cur = next;
                     continue;
                 }
