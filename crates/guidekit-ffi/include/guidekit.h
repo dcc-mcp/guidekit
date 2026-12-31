@@ -58,6 +58,37 @@ int32_t guidekit_render_frame_rgba(
     size_t out_len
 );
 
+/* In-process 60fps DirectComposition GPU overlay C ABI. */
+typedef struct GuideKitOverlayHandle GuideKitOverlayHandle;
+
+/*
+ * Start an in-process 60fps D3D11/D2D1/DirectComposition GPU overlay.
+ * `config_json` may be NULL/empty for defaults. Returns NULL on failure.
+ * Free `*out_info_json` and `*out_error_json` with `guidekit_free_string`.
+ * Stop and free the returned handle with `guidekit_overlay_stop_v1`.
+ */
+GuideKitOverlayHandle *guidekit_overlay_start_v1(
+    const char *config_json,
+    char **out_info_json,
+    char **out_error_json
+);
+
+/* Return the native overlay window handle (HWND on Windows), or 0 if null. */
+int64_t guidekit_overlay_hwnd_v1(const GuideKitOverlayHandle *handle);
+
+/* Submit a WireMessage JSON payload to the overlay thread. Returns 0 on success. */
+int32_t guidekit_overlay_send_json_v1(
+    const GuideKitOverlayHandle *handle,
+    const char *message_json,
+    char **out_error_json
+);
+
+/* Clear all active marks on the live overlay. Returns 0 on success. */
+int32_t guidekit_overlay_clear_v1(const GuideKitOverlayHandle *handle);
+
+/* Stop the overlay thread and free `handle`. */
+void guidekit_overlay_stop_v1(GuideKitOverlayHandle *handle);
+
 #ifdef __cplusplus
 }
 #endif

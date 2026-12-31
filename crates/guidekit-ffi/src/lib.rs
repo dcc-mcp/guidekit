@@ -7,7 +7,7 @@
 //! and 8-handle marching-ants marquees with zero native UI dependencies.
 
 use guidekit::presentation::RenderFrame;
-use guidekit::raster::{render_frame_at, PixelFormat, RasterBuffer};
+use guidekit::raster::{PixelFormat, RasterBuffer, render_frame_at};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::ptr;
@@ -198,10 +198,166 @@ fn _null_ptr() -> *const c_char {
     ptr::null()
 }
 
+/* ---------- In-Process 60fps DirectComposition GPU Overlay C ABI ---------- */
+
+/// Opaque handle to a live in-process 60fps GPU overlay thread.
+pub struct GuideKitOverlayHandle {
+    inner: guidekit_overlay::EmbeddedOverlay,
+}
+
+/// Start an in-process 60fps D3D11/D2D1/DirectComposition GPU overlay.
+///
+/// `config_json` may be NULL/empty for defaults, or a JSON `EmbeddedOverlayConfig`
+/// (`bind_pid`, `bind_hwnd`, `hide_when_unfocused`, `disable_occlusion_hide`,
+/// `force_topmost`, `capture_hint`).
+///
+/// Returns a heap-allocated `GuideKitOverlayHandle*` on success (free with
+/// `guidekit_overlay_stop_v1`), or NULL on failure (details written to
+/// `*out_error_json` if non-null; free with `guidekit_free_string`).
+///
+/// # Safety
+/// `config_json`, if non-null, must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn guidekit_overlay_start_v1(
+    config_json: *const c_char,
+    out_info_json: *mut *mut c_char,
+    out_error_json: *mut *mut c_char,
+) -> *mut GuideKitOverlayHandle {
+    if !out_info_json.is_null() {
+        *out_info_json = ptr::null_mut();
+    }
+    if !out_error_json.is_null() {
+        *out_error_json = ptr::null_mut();
+    }
+    let config = if config_json.is_null() {
+        guidekit_overlay::EmbeddedOverlayConfig::default()
+    } else {
+        match cstr_to_str(config_json) {
+            Ok(s) if s.trim().is_empty() => guidekit_overlay::EmbeddedOverlayConfig::default(),
+            Ok(s) => match serde_json::from_str::<guidekit_overlay::EmbeddedOverlayConfig>(s) {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    if !out_error_json.is_null() {
+                        *out_error_json =
+                            result_to_c_json(Err(format!("invalid EmbeddedOverlayConfig: {err}")));
+                    }
+                    return ptr::null_mut();
+                }
+            },
+            Err(err) => {
+                if !out_error_json.is_null() {
+                    *out_error_json = result_to_c_json(Err(err));
+                }
+                return ptr::null_mut();
+            }
+        }
+    };
+
+    match guidekit_overlay::EmbeddedOverlay::start(config) {
+        Ok(overlay) => {
+            if !out_info_json.is_null() {
+                let info_str =
+                    serde_json::to_string(overlay.info()).unwrap_or_else(|_| "{}".into());
+                *out_info_json = into_c_string(info_str);
+            }
+            Box::into_raw(Box::new(GuideKitOverlayHandle { inner: overlay }))
+        }
+        Err(err) => {
+            if !out_error_json.is_null() {
+                *out_error_json = result_to_c_json(Err(err));
+            }
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Return the native overlay window handle (`HWND` on Windows) for occlusion
+/// trust registration (e.g. `dcc_cua_session_register_overlay_v1`).
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `guidekit_overlay_start_v1`.
+#[no_mangle]
+pub unsafe extern "C" fn guidekit_overlay_hwnd_v1(handle: *const GuideKitOverlayHandle) -> i64 {
+    if handle.is_null() {
+        return 0;
+    }
+    (*handle).inner.overlay_hwnd() as i64
+}
+
+/// Submit a GuideKit `WireMessage` JSON payload (`frame`, `clear`, `bind_target`,
+/// `set_capture`, `yield_overlay`, `restore_overlay`) directly to the GPU thread.
+/// Returns `0` on success, negative on error.
+///
+/// # Safety
+/// `handle` must be live and `message_json` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn guidekit_overlay_send_json_v1(
+    handle: *const GuideKitOverlayHandle,
+    message_json: *const c_char,
+    out_error_json: *mut *mut c_char,
+) -> i32 {
+    if !out_error_json.is_null() {
+        *out_error_json = ptr::null_mut();
+    }
+    if handle.is_null() {
+        if !out_error_json.is_null() {
+            *out_error_json = result_to_c_json(Err("null overlay handle".into()));
+        }
+        return -1;
+    }
+    let text = match cstr_to_str(message_json) {
+        Ok(s) => s,
+        Err(err) => {
+            if !out_error_json.is_null() {
+                *out_error_json = result_to_c_json(Err(err));
+            }
+            return -2;
+        }
+    };
+    match (*handle).inner.send_json(text) {
+        Ok(()) => 0,
+        Err(err) => {
+            if !out_error_json.is_null() {
+                *out_error_json = result_to_c_json(Err(err));
+            }
+            -3
+        }
+    }
+}
+
+/// Clear all active marks on the live in-process GPU overlay.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `guidekit_overlay_start_v1`.
+#[no_mangle]
+pub unsafe extern "C" fn guidekit_overlay_clear_v1(handle: *const GuideKitOverlayHandle) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    if (*handle).inner.clear().is_ok() {
+        0
+    } else {
+        -2
+    }
+}
+
+/// Stop the in-process GPU overlay thread and free `handle`.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `guidekit_overlay_start_v1`
+/// and must not be used after this call.
+#[no_mangle]
+pub unsafe extern "C" fn guidekit_overlay_stop_v1(handle: *mut GuideKitOverlayHandle) {
+    if !handle.is_null() {
+        let boxed = Box::from_raw(handle);
+        boxed.inner.stop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[test]
     fn ffi_mark_and_render_frame_rgba_roundtrip() {
