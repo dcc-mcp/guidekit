@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/dcc-mcp/guidekit/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+
+### Features
+
+* **overlay,ffi:** add in-process EmbeddedOverlay library and C ABI exports ([b0925bd](https://github.com/dcc-mcp/guidekit/commit/b0925bd034ff369bb6734de0bc7eb9276873f065))
+* **overlay,ffi:** add in-process EmbeddedOverlay library and C ABI exports for DLL embedding ([2b52f9c](https://github.com/dcc-mcp/guidekit/commit/2b52f9cd723be9c1d74ea61671be219dec98a60d))
+* **overlay:** align pointer trail fade timing and boost crisp CJK HUD contrast ([#22](https://github.com/dcc-mcp/guidekit/issues/22)) ([205cd87](https://github.com/dcc-mcp/guidekit/commit/205cd874cb50d44727dce40215e2c351b4e37356))
+* **overlay:** Studio Skydive companion cursor with comet trail, hotspot ring, and CJK-aware role capsule ([#20](https://github.com/dcc-mcp/guidekit/issues/20)) ([be15335](https://github.com/dcc-mcp/guidekit/commit/be1533585e33c4a2071bce8e882aee2c3e7c55e8))
+
+
+### Bug Fixes
+
+* **overlay,ffi,client:** address review findings for embedded overlay ([313b0e2](https://github.com/dcc-mcp/guidekit/commit/313b0e2e53f2b210221cf7d9c5392af471f54c6d))
+* **overlay:** address review findings for hidden policy, startup exit, board cleanup, and step errors ([d91edb2](https://github.com/dcc-mcp/guidekit/commit/d91edb2871fb1319f758766e2da90b6fd7f4e264))
+
 ## [0.2.0](https://github.com/dcc-mcp/guidekit/compare/v0.1.0...v0.2.0) (2026-12-30)
 
 
