@@ -3912,9 +3912,19 @@ mod win {
                                     let a = pts[idx];
                                     let b = pts[idx + 1];
                                     let seg_dips = (b.0 - a.0).hypot(b.1 - a.1);
-                                    if arc_from_head > 160.0 {
+                                    let remain = 160.0 - arc_from_head;
+                                    if remain <= 0.5 {
                                         break;
                                     }
+                                    if seg_dips < 0.1 {
+                                        continue;
+                                    }
+                                    let (a_x, a_y, drawn_len) = if seg_dips > remain {
+                                        let t = remain / seg_dips;
+                                        (b.0 + (a.0 - b.0) * t, b.1 + (a.1 - b.1) * t, remain)
+                                    } else {
+                                        (a.0, a.1, seg_dips)
+                                    };
                                     let age_s = (elapsed_s - b.2).max(0.0) as f32;
                                     let spatial = (-arc_from_head / 38.0).exp();
                                     let temporal = (-age_s / 0.055).exp();
@@ -3927,7 +3937,7 @@ mod win {
                                         if let Some(tb) = self.make_brush(accent.with_alpha(alpha))
                                         {
                                             self.d2d_ctx.DrawLine(
-                                                v2(a.0 * dpr, a.1 * dpr),
+                                                v2(a_x * dpr, a_y * dpr),
                                                 v2(b.0 * dpr, b.1 * dpr),
                                                 &tb,
                                                 width,
@@ -3935,7 +3945,7 @@ mod win {
                                             );
                                         }
                                     }
-                                    arc_from_head += seg_dips;
+                                    arc_from_head += drawn_len;
                                 }
                             }
                             if *smear == Some(true) && head_age < 0.085 {
@@ -4955,7 +4965,12 @@ mod win {
                         ..
                     } => {
                         let fg = Rgba::from_hex(foreground, 0.99);
-                        let accent = Rgba::from_rgba8(124, 232, 255, 255);
+                        let is_light_fg = fg.r + fg.g + fg.b >= 1.5;
+                        let accent = if is_light_fg {
+                            Rgba::from_rgba8(124, 232, 255, 255)
+                        } else {
+                            Rgba::from_rgba8(14, 116, 144, 255)
+                        };
                         let platter_fam =
                             if heading.as_deref().is_some_and(contains_cjk) || contains_cjk(body) {
                                 "Microsoft YaHei UI"
