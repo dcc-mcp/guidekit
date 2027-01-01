@@ -94,10 +94,10 @@ mod win {
         CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
         WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
     };
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::System::Com::{
         CoCreateInstance, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
-    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::LibraryLoader::{
         GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN,
@@ -2885,8 +2885,18 @@ mod win {
                         radiusX: r,
                         radiusY: r,
                     };
-                    if let Some(bg) = self.make_brush(Rgba::from_rgba8(15, 20, 30, 242)) {
+                    if let Some(bg) = self.make_brush(Rgba::from_rgba8(10, 15, 25, 248)) {
                         self.d2d_ctx.FillRoundedRectangle(&rr, &bg);
+                    }
+                    // Crisp top specular rim so dark pills pop cleanly over both light and dark UIs
+                    if let Some(cap) = self.make_brush(Rgba::from_rgba8(255, 255, 255, 42)) {
+                        self.d2d_ctx.DrawLine(
+                            v2(b.x + r, b.y + 1.2 * dpr),
+                            v2(b.x + b.width - r, b.y + 1.2 * dpr),
+                            &cap,
+                            (1.0 * dpr).max(0.9),
+                            None,
+                        );
                     }
                     // 3.6 s sweeping specular shimmer (`TaskWorkingTitle`)!
                     if *variant == StatusPillVariant::Working {
@@ -2914,9 +2924,9 @@ mod win {
                             }
                         }
                     }
-                    if let Some(bd) = self.make_brush(ac.with_alpha(0.72)) {
+                    if let Some(bd) = self.make_brush(ac.with_alpha(0.88)) {
                         self.d2d_ctx
-                            .DrawRoundedRectangle(&rr, &bd, (1.3 * dpr).max(1.0), None);
+                            .DrawRoundedRectangle(&rr, &bd, (1.5 * dpr).max(1.2), None);
                     }
                     // Pulsing status dot
                     let dot_x = b.x + 19.0 * frame.scale * dpr;
@@ -3328,12 +3338,12 @@ mod win {
                         radiusX: *radius * dpr,
                         radiusY: *radius * dpr,
                     };
-                    if let Some(bg) = self.make_brush(Rgba::from_hex(tint, 0.93)) {
+                    if let Some(bg) = self.make_brush(Rgba::from_hex(tint, 0.96)) {
                         self.d2d_ctx.FillRoundedRectangle(&rr, &bg);
                     }
-                    if let Some(bd) = self.make_brush(Rgba::WHITE.with_alpha(0.22)) {
+                    if let Some(bd) = self.make_brush(Rgba::from_hex(&frame.tokens.accent, 0.68)) {
                         self.d2d_ctx
-                            .DrawRoundedRectangle(&rr, &bd, (1.1 * dpr).max(1.0), None);
+                            .DrawRoundedRectangle(&rr, &bd, (1.4 * dpr).max(1.1), None);
                     }
                 }
                 RenderedMark::Reply {
@@ -3728,10 +3738,13 @@ mod win {
                 self.pointer_trails.clear();
                 return;
             };
-            const TRAIL_TTL_S: f64 = 0.24;
+            // Aligned with Skydive.exe (`ev_a7ed1e9b…`): 22 ms fade-in + 105 ms
+            // fade-out (~145 ms hard TTL) so the motion trail vanishes cleanly
+            // the instant the cursor stops without leaving a frozen tail.
+            const TRAIL_TTL_S: f64 = 0.145;
             let mut active: Vec<String> = Vec::new();
-            let min_step = 3.0_f32;
-            let max_jump = 360.0_f32;
+            let min_step = 2.0_f32;
+            let max_jump = 420.0_f32;
             for item in &f.items {
                 if let RenderedMark::Pointer {
                     id,
@@ -3745,8 +3758,6 @@ mod win {
                         active.push(id.clone());
                         let pt = (position.x, position.y, elapsed_s);
                         let entry = self.pointer_trails.entry(id.clone()).or_default();
-                        // Expire stale points when the pointer pauses or moves slowly
-                        // (also resets cleanly if elapsed_s restarted for a new scene).
                         entry
                             .retain(|&(_, _, ts)| elapsed_s >= ts && elapsed_s - ts <= TRAIL_TTL_S);
                         if let Some(&(lx, ly, _)) = entry.last() {
@@ -3760,7 +3771,7 @@ mod win {
                         } else {
                             entry.push(pt);
                         }
-                        while entry.len() > 8 {
+                        while entry.len() > 16 {
                             entry.remove(0);
                         }
                     } else {
@@ -3782,10 +3793,7 @@ mod win {
             }
             let loaded = (|| -> Option<ID2D1Bitmap1> {
                 let p = Path::new(trimmed);
-                if !p
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-                {
+                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
                     return None;
                 }
                 let meta = std::fs::metadata(p).ok()?;
@@ -3886,85 +3894,106 @@ mod win {
                 Rgba::from_hex(color, 1.0)
             };
 
-            // 1. Comet motion trail & velocity smear (logical coordinates scaled by current DPR)
-            if (*trail == Some(true) || *smear == Some(true))
-                && self
-                    .pointer_trails
-                    .get(id)
-                    .is_some_and(|pts| pts.len() >= 2)
-            {
+            // 1. Skydive-aligned comet motion trail & velocity smear (`ev_a7ed1e9b…`):
+            // 105 ms smooth fade-out, 160 px max normal arc / 76 px smear arc,
+            // exponential spatial decay `exp(-arc / 38.0)` and temporal decay `exp(-age / 0.055)`.
+            if *trail == Some(true) || *smear == Some(true) {
                 if let Some(pts) = self.pointer_trails.get(id) {
-                    let style = self.make_round_style();
-                    let n = pts.len();
-                    if *trail == Some(true) {
-                        for (idx, pair) in pts.windows(2).enumerate() {
-                            let t = (idx + 1) as f32 / n as f32;
-                            let age =
-                                ((elapsed_s - pair[1].2).max(0.0) / 0.24).clamp(0.0, 1.0) as f32;
-                            let alpha =
-                                ((0.04 + 0.30 * t * t) * (1.0 - 0.75 * age)).clamp(0.02, 0.38);
-                            let width = (2.0 + 5.2 * t) * frame.scale * dpr;
-                            if let Some(tb) = self.make_brush(accent.with_alpha(alpha)) {
-                                self.d2d_ctx.DrawLine(
-                                    v2(pair[0].0 * dpr, pair[0].1 * dpr),
-                                    v2(pair[1].0 * dpr, pair[1].1 * dpr),
-                                    &tb,
-                                    width,
-                                    style.as_ref(),
-                                );
+                    if pts.len() >= 2 {
+                        let head_age = (elapsed_s - pts[pts.len() - 1].2).max(0.0);
+                        // Fade out smoothly over 105 ms once motion stops.
+                        let motion_fade = (1.0 - (head_age / 0.105)).clamp(0.0, 1.0) as f32;
+                        if motion_fade > 0.02 {
+                            let style = self.make_round_style();
+                            let n = pts.len();
+                            if *trail == Some(true) {
+                                let mut arc_from_head = 0.0_f32;
+                                for idx in (0..n - 1).rev() {
+                                    let a = pts[idx];
+                                    let b = pts[idx + 1];
+                                    let seg_dips = (b.0 - a.0).hypot(b.1 - a.1);
+                                    if arc_from_head > 160.0 {
+                                        break;
+                                    }
+                                    let age_s = (elapsed_s - b.2).max(0.0) as f32;
+                                    let spatial = (-arc_from_head / 38.0).exp();
+                                    let temporal = (-age_s / 0.055).exp();
+                                    let alpha =
+                                        (0.40 * spatial * temporal * motion_fade).clamp(0.0, 0.42);
+                                    let width = (1.1 + 3.4 * (-arc_from_head / 48.0).exp())
+                                        * frame.scale
+                                        * dpr;
+                                    if alpha >= 0.015 {
+                                        if let Some(tb) = self.make_brush(accent.with_alpha(alpha))
+                                        {
+                                            self.d2d_ctx.DrawLine(
+                                                v2(a.0 * dpr, a.1 * dpr),
+                                                v2(b.0 * dpr, b.1 * dpr),
+                                                &tb,
+                                                width,
+                                                style.as_ref(),
+                                            );
+                                        }
+                                    }
+                                    arc_from_head += seg_dips;
+                                }
                             }
-                        }
-                    }
-                    if *smear == Some(true) && n >= 2 {
-                        let prev = pts[n - 2];
-                        let (lx, ly) = (prev.0 * dpr, prev.1 * dpr);
-                        let seg_len = (px - lx).hypot(py - ly);
-                        if seg_len >= 2.0 * dpr {
-                            if let Some(sb) = self.make_brush(accent.with_alpha(0.32)) {
-                                self.d2d_ctx.DrawLine(
-                                    v2(lx, ly),
-                                    v2(px, py),
-                                    &sb,
-                                    (6.4 * frame.scale * dpr).max(2.0),
-                                    style.as_ref(),
-                                );
+                            if *smear == Some(true) && head_age < 0.085 {
+                                let prev = pts[n - 2];
+                                let (lx, ly) = (prev.0 * dpr, prev.1 * dpr);
+                                let seg_dips = (position.x - prev.0).hypot(position.y - prev.1);
+                                if (3.0..=76.0).contains(&seg_dips) {
+                                    let smear_alpha =
+                                        (0.26 * (seg_dips / 28.0).tanh() * motion_fade)
+                                            .clamp(0.0, 0.28);
+                                    if smear_alpha >= 0.02 {
+                                        if let Some(sb) =
+                                            self.make_brush(accent.with_alpha(smear_alpha))
+                                        {
+                                            self.d2d_ctx.DrawLine(
+                                                v2(lx, ly),
+                                                v2(px, py),
+                                                &sb,
+                                                (4.8 * frame.scale * dpr).max(1.8),
+                                                style.as_ref(),
+                                            );
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
+            // Load sprite up front so we avoid drawing redundant ambient rings behind crisp PNGs.
+            let sprite_bmp = sprite_path
+                .as_deref()
+                .and_then(|p| self.load_sprite_bitmap(p));
+
             if is_skydive {
                 let pulse = 0.5 + 0.5 * (elapsed_s * 6.4).sin() as f32;
-                // 2. Ambient dual-layer luminous aura behind pointer body (distinct from OS arrow)
-                let aura_x = px + (8.5 * ca - 12.5 * sa) * sc;
-                let aura_y = py + (8.5 * sa + 12.5 * ca) * sc;
-                if let Some(outer) = self.make_brush(accent.with_alpha(0.11)) {
-                    self.d2d_ctx.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: v2(aura_x, aura_y),
-                            radiusX: 22.0 * sc,
-                            radiusY: 22.0 * sc,
-                        },
-                        &outer,
-                    );
-                }
-                if let Some(inner) = self.make_brush(accent.with_alpha(0.18)) {
-                    self.d2d_ctx.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: v2(aura_x, aura_y),
-                            radiusX: 12.5 * sc,
-                            radiusY: 12.5 * sc,
-                        },
-                        &inner,
-                    );
+                // 2. Subtle ambient aura ONLY for vector fallback (never muddies crisp PNG avatars).
+                if sprite_bmp.is_none() {
+                    let aura_x = px + (8.5 * ca - 12.5 * sa) * sc;
+                    let aura_y = py + (8.5 * sa + 12.5 * ca) * sc;
+                    if let Some(inner) = self.make_brush(accent.with_alpha(0.14)) {
+                        self.d2d_ctx.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: v2(aura_x, aura_y),
+                                radiusX: 11.0 * sc,
+                                radiusY: 11.0 * sc,
+                            },
+                            &inner,
+                        );
+                    }
                 }
 
-                // 3. Precision hotspot contact ring right at (px, py)
+                // 3. Precision hotspot contact ring ONLY on active Press / Drag (never idle Hover clutter).
                 match state {
                     PointerState::Press => {
-                        let r = (10.5 + 3.2 * pulse) * frame.scale * dpr;
-                        if let Some(fb) = self.make_brush(accent.with_alpha(0.22)) {
+                        let r = (10.5 + 2.8 * pulse) * frame.scale * dpr;
+                        if let Some(fb) = self.make_brush(accent.with_alpha(0.20)) {
                             self.d2d_ctx.FillEllipse(
                                 &D2D1_ELLIPSE {
                                     point: v2(px, py),
@@ -3974,32 +4003,7 @@ mod win {
                                 &fb,
                             );
                         }
-                        if let Some(sb) = self.make_brush(accent.with_alpha(0.95)) {
-                            self.d2d_ctx.DrawEllipse(
-                                &D2D1_ELLIPSE {
-                                    point: v2(px, py),
-                                    radiusX: r,
-                                    radiusY: r,
-                                },
-                                &sb,
-                                (2.1 * dpr).max(1.4),
-                                None,
-                            );
-                        }
-                    }
-                    PointerState::Drag => {
-                        let r = (12.0 + 1.5 * pulse) * frame.scale * dpr;
-                        if let Some(fb) = self.make_brush(accent.with_alpha(0.15)) {
-                            self.d2d_ctx.FillEllipse(
-                                &D2D1_ELLIPSE {
-                                    point: v2(px, py),
-                                    radiusX: r,
-                                    radiusY: r,
-                                },
-                                &fb,
-                            );
-                        }
-                        if let Some(sb) = self.make_brush(accent.with_alpha(0.90)) {
+                        if let Some(sb) = self.make_brush(accent.with_alpha(0.92)) {
                             self.d2d_ctx.DrawEllipse(
                                 &D2D1_ELLIPSE {
                                     point: v2(px, py),
@@ -4012,9 +4016,19 @@ mod win {
                             );
                         }
                     }
-                    PointerState::Hover => {
-                        let r = 4.6 * frame.scale * dpr;
-                        if let Some(sb) = self.make_brush(Rgba::from_rgba8(230, 251, 255, 148)) {
+                    PointerState::Drag => {
+                        let r = (11.5 + 1.4 * pulse) * frame.scale * dpr;
+                        if let Some(fb) = self.make_brush(accent.with_alpha(0.14)) {
+                            self.d2d_ctx.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: v2(px, py),
+                                    radiusX: r,
+                                    radiusY: r,
+                                },
+                                &fb,
+                            );
+                        }
+                        if let Some(sb) = self.make_brush(accent.with_alpha(0.86)) {
                             self.d2d_ctx.DrawEllipse(
                                 &D2D1_ELLIPSE {
                                     point: v2(px, py),
@@ -4022,18 +4036,16 @@ mod win {
                                     radiusY: r,
                                 },
                                 &sb,
-                                (1.15 * dpr).max(1.0),
+                                (1.7 * dpr).max(1.2),
                                 None,
                             );
                         }
                     }
+                    PointerState::Hover => {}
                 }
             }
 
             // 4. Official Artwork PNG Avatar Sprite (preferred when provided) OR sculpted vector fallback
-            let sprite_bmp = sprite_path
-                .as_deref()
-                .and_then(|p| self.load_sprite_bitmap(p));
             let mut rendered_sprite_px: Option<f32> = None;
             if let Some(bmp) = sprite_bmp {
                 let logical_sz = sprite_size.unwrap_or(58.0).clamp(24.0, 144.0);
@@ -4186,8 +4198,8 @@ mod win {
                 }
             }
 
-            // 5. Frosted Studio Companion Role Capsule (CJK-aware width)
-            if let Some(txt) = label {
+            // 5. Optional Studio Companion Role Capsule (skipped whenever empty/None)
+            if let Some(txt) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 let text_units: f32 = txt
                     .chars()
                     .map(|c| if c.is_ascii() { 7.5 } else { 13.4 })
@@ -4199,7 +4211,10 @@ mod win {
                 let (ox_pill, oy_pill) = if let Some(sp) = rendered_sprite_px {
                     (sp * 0.78, sp * 0.66)
                 } else {
-                    ((if is_skydive { 19.0 } else { 18.0 }) * sc, (if is_skydive { 21.0 } else { 20.0 }) * sc)
+                    (
+                        (if is_skydive { 19.0 } else { 18.0 }) * sc,
+                        (if is_skydive { 21.0 } else { 20.0 }) * sc,
+                    )
                 };
                 let pill_x = (px + ox_pill).min((self.width as f32 - pw - 6.0).max(0.0));
                 let pill_y = (py + oy_pill).min((self.height as f32 - ph - 6.0).max(0.0));
@@ -4241,11 +4256,16 @@ mod win {
                 } else {
                     Rgba::from_hex(color, 0.78)
                 };
+                let pill_fam = if contains_cjk(txt) {
+                    "Microsoft YaHei UI"
+                } else {
+                    "Segoe UI"
+                };
                 if let (Some(bg), Some(bd), Some(fg), Some(fmt)) = (
                     self.make_brush(bg_col),
                     self.make_brush(border_col),
                     self.make_brush(fg_col),
-                    self.make_format_centered("Segoe UI", 12.0 * frame.scale * dpr, true),
+                    self.make_format_centered(pill_fam, 12.5 * frame.scale * dpr, true),
                 ) {
                     self.d2d_ctx.FillRoundedRectangle(&prr, &bg);
                     self.d2d_ctx.DrawRoundedRectangle(
@@ -4709,15 +4729,15 @@ mod win {
                             } else {
                                 "Segoe UI"
                             };
-                        let ac = Rgba::from_hex(color, 1.0);
+                        let _ = color;
                         if let (Some(wb), Some(fmt)) = (
-                            self.make_brush(Rgba::WHITE.with_alpha(0.96)),
-                            self.make_format(fam, 13.0 * frame.scale * dpr, false, true),
+                            self.make_brush(Rgba::WHITE.with_alpha(0.99)),
+                            self.make_format(fam, 13.8 * frame.scale * dpr, false, true),
                         ) {
                             let top = if detail.is_some() {
-                                b.y + 7.0 * frame.scale * dpr
+                                b.y + 6.5 * frame.scale * dpr
                             } else {
-                                b.y + (b.height - 18.0 * frame.scale * dpr) * 0.5
+                                b.y + (b.height - 19.0 * frame.scale * dpr) * 0.5
                             };
                             let wide: Vec<u16> = title.encode_utf16().collect();
                             let rc = D2D_RECT_F {
@@ -4737,15 +4757,15 @@ mod win {
                         }
                         if let Some(det) = detail {
                             if let (Some(db), Some(dfmt)) = (
-                                self.make_brush(ac.with_alpha(0.90)),
-                                self.make_format(fam, 11.5 * frame.scale * dpr, false, false),
+                                self.make_brush(Rgba::from_rgba8(220, 240, 255, 248)),
+                                self.make_format(fam, 12.2 * frame.scale * dpr, false, false),
                             ) {
                                 let wide: Vec<u16> = det.encode_utf16().collect();
                                 let rc = D2D_RECT_F {
                                     left: x_left,
-                                    top: b.y + 27.0 * frame.scale * dpr,
+                                    top: b.y + 26.5 * frame.scale * dpr,
                                     right: x_right.max(x_left + 40.0),
-                                    bottom: b.y + b.height - 4.0 * dpr,
+                                    bottom: b.y + b.height - 3.5 * dpr,
                                 };
                                 self.d2d_ctx.DrawText(
                                     &wide,
@@ -4934,8 +4954,14 @@ mod win {
                         padding_y,
                         ..
                     } => {
-                        let fg = Rgba::from_hex(foreground, 0.96);
-                        let accent = Rgba::from_hex(&frame.tokens.accent, 1.0);
+                        let fg = Rgba::from_hex(foreground, 0.99);
+                        let accent = Rgba::from_rgba8(124, 232, 255, 255);
+                        let platter_fam =
+                            if heading.as_deref().is_some_and(contains_cjk) || contains_cjk(body) {
+                                "Microsoft YaHei UI"
+                            } else {
+                                "Segoe UI"
+                            };
                         if let (Some(fg_b), Some(ac_b)) =
                             (self.make_brush(fg), self.make_brush(accent))
                         {
@@ -4945,10 +4971,10 @@ mod win {
                             let bottom = (bounds.y + bounds.height - padding_y) * dpr;
                             if let Some(h) = heading {
                                 if let Some(h_fmt) = self.make_format(
-                                    "Segoe UI",
+                                    platter_fam,
                                     (font_size + 2.0) * dpr,
-                                    true,
                                     false,
+                                    true,
                                 ) {
                                     let wide: Vec<u16> = h.encode_utf16().collect();
                                     let rc = D2D_RECT_F {
@@ -4969,7 +4995,7 @@ mod win {
                                 }
                             }
                             if let Some(b_fmt) =
-                                self.make_format("Segoe UI", font_size * dpr, false, *emphasized)
+                                self.make_format(platter_fam, font_size * dpr, false, *emphasized)
                             {
                                 let wide: Vec<u16> = body.encode_utf16().collect();
                                 let rc = D2D_RECT_F {
